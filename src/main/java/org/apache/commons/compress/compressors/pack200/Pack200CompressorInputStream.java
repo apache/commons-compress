@@ -24,11 +24,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.Map;
+import java.util.Objects;
 import java.util.jar.JarOutputStream;
 
+import org.apache.commons.compress.MemoryLimitException;
+import org.apache.commons.compress.compressors.AbstractCompressorBuilder;
 import org.apache.commons.compress.compressors.CompressorInputStream;
 import org.apache.commons.compress.java.util.jar.Pack200;
 import org.apache.commons.io.IOUtils;
+import org.apache.commons.io.build.AbstractOrigin;
+import org.apache.commons.io.build.AbstractOrigin.FileOrigin;
 
 /**
  * An input stream that decompresses from the Pack200 format to be read as any other stream.
@@ -37,13 +42,128 @@ import org.apache.commons.io.IOUtils;
  * The {@link CompressorInputStream#getCount getCount} and {@link CompressorInputStream#getBytesRead getBytesRead} methods always return 0.
  * </p>
  *
+ * <p>
+ * To build an instance, use {@link Builder}.
+ * </p>
+ *
  * @NotThreadSafe
  * @since 1.3
  */
 public class Pack200CompressorInputStream extends CompressorInputStream {
 
+    // @formatter:off
+    /**
+     * Builds a new {@link Pack200CompressorInputStream}.
+     *
+     * <p>
+     * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies only to {@link Pack200Strategy#IN_MEMORY}; {@link Pack200Strategy#TEMP_FILE} is unaffected.
+     * The default is {@code -1}. Any negative value means no limit, and zero permits no cached bytes.
+     * </p>
+     *
+     * <p>
+     * The limit counts generated JAR bytes cached, including JAR headers and possibly compressed entries. It does not limit the unpacker's working memory,
+     * unused buffer capacity, or temporary allocations while the cache grows. Unpacking still completes during construction.
+     * </p>
+     *
+     * <p>
+     * If a write would exceed the limit, construction fails with {@link MemoryLimitException} and closes the source stream.
+     * </p>
+     *
+     * <p>
+     * For example:
+     * </p>
+     * <pre>{@code
+     * Pack200CompressorInputStream s = Pack200CompressorInputStream.builder()
+     *   .setPath(path)
+     *   .setStrategy(Pack200Strategy.TEMP_FILE)
+     *   .get();}
+     * </pre>
+     *
+     * @since 1.29.0
+     * @see #get()
+     */
+    // @formatter:on
+    public static class Builder extends AbstractCompressorBuilder<Pack200CompressorInputStream, Builder> {
+
+        private Map<String, String> properties;
+
+        private Pack200Strategy strategy = Pack200Strategy.IN_MEMORY;
+
+        /**
+         * Constructs a new builder of {@link Pack200CompressorInputStream}.
+         */
+        public Builder() {
+            // empty
+        }
+
+        /**
+         * Builds a new {@link Pack200CompressorInputStream}.
+         *
+         * <p>
+         * You must set input that supports {@link InputStream}, otherwise, this method throws an exception.
+         * </p>
+         *
+         * @return A new instance.
+         * @throws IOException                   if reading or caching fails.
+         * @throws MemoryLimitException          if the in-memory cache would exceed the configured limit.
+         * @throws IllegalStateException         if the {@code origin} is {@code null}.
+         * @throws UnsupportedOperationException if the origin cannot be converted to an {@link InputStream}.
+         * @see AbstractOrigin#getInputStream(java.nio.file.OpenOption...)
+         */
+        @Override
+        public Pack200CompressorInputStream get() throws IOException {
+            return new Pack200CompressorInputStream(this);
+        }
+
+        /**
+         * Gets the file to unpack directly, or {@code null} to use an input stream.
+         *
+         * @return The file origin when no custom open options are set, otherwise {@code null}.
+         */
+        private File getUnpackFile() {
+            return checkOrigin() instanceof FileOrigin && getOpenOptions().length == 0 ? getFile() : null;
+        }
+
+        /**
+         * Sets the Pack200 unpacker properties.
+         *
+         * @param properties Pack200 properties to use, or {@code null} to use the unpacker's defaults.
+         * @return {@code this} instance.
+         */
+        public Builder setProperties(final Map<String, String> properties) {
+            this.properties = properties;
+            return this;
+        }
+
+        /**
+         * Sets the strategy used to cache the unpacked JAR.
+         *
+         * <p>
+         * The default is {@link Pack200Strategy#IN_MEMORY}.
+         * </p>
+         *
+         * @param strategy The caching strategy, not {@code null}.
+         * @return {@code this} instance.
+         * @throws NullPointerException if {@code strategy} is {@code null}.
+         */
+        public Builder setStrategy(final Pack200Strategy strategy) {
+            this.strategy = Objects.requireNonNull(strategy, "strategy");
+            return this;
+        }
+    }
+
     private static final byte[] CAFE_DOOD = { (byte) 0xCA, (byte) 0xFE, (byte) 0xD0, (byte) 0x0D };
     private static final int SIG_LENGTH = CAFE_DOOD.length;
+
+    /**
+     * Constructs a new builder of {@link Pack200CompressorInputStream}.
+     *
+     * @return A new builder of {@link Pack200CompressorInputStream}.
+     * @since 1.29.0
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
 
     /**
      * Checks if the signature matches what is expected for a pack200 file (0xCAFED00D).
@@ -71,13 +191,39 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
     private final AbstractStreamBridge abstractStreamBridge;
 
     /**
+     * Constructs a new instance configured by the given builder.
+     *
+     * @param builder The builder.
+     * @throws IOException if reading or caching fails.
+     */
+    private Pack200CompressorInputStream(final Builder builder) throws IOException {
+        final File file = builder.getUnpackFile();
+        originalInputStream = file == null ? builder.getInputStream() : null;
+        abstractStreamBridge = builder.strategy.newStreamBridge(builder.getMemoryLimitKiB());
+        try (JarOutputStream jarOut = new JarOutputStream(abstractStreamBridge)) {
+            final Pack200.Unpacker unpacker = Pack200.newUnpacker();
+            if (builder.properties != null) {
+                unpacker.properties().putAll(builder.properties);
+            }
+            if (file == null) {
+                unpacker.unpack(originalInputStream, jarOut);
+            } else {
+                unpacker.unpack(file, jarOut);
+            }
+        } catch (final MemoryLimitException e) {
+            IOUtils.closeQuietly(originalInputStream);
+            throw e;
+        }
+    }
+
+    /**
      * Decompresses the given file, caching the decompressed data in memory.
      *
      * @param file The file to decompress.
      * @throws IOException if reading fails.
      */
     public Pack200CompressorInputStream(final File file) throws IOException {
-        this(file, Pack200Strategy.IN_MEMORY);
+        this(builder().setFile(file));
     }
 
     /**
@@ -86,9 +232,11 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @param file       The file to decompress.
      * @param properties Pack200 properties to use.
      * @throws IOException if reading fails.
+     * @deprecated Use {@link #builder()}.
      */
+    @Deprecated
     public Pack200CompressorInputStream(final File file, final Map<String, String> properties) throws IOException {
-        this(file, Pack200Strategy.IN_MEMORY, properties);
+        this(builder().setFile(file).setProperties(properties));
     }
 
     /**
@@ -97,9 +245,11 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @param file The file to decompress.
      * @param mode The strategy to use.
      * @throws IOException if reading fails.
+     * @deprecated Use {@link #builder()}.
      */
+    @Deprecated
     public Pack200CompressorInputStream(final File file, final Pack200Strategy mode) throws IOException {
-        this(null, file, mode, null);
+        this(builder().setFile(file).setStrategy(mode));
     }
 
     /**
@@ -109,9 +259,11 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @param mode       The strategy to use.
      * @param properties Pack200 properties to use.
      * @throws IOException if reading fails.
+     * @deprecated Use {@link #builder()}.
      */
+    @Deprecated
     public Pack200CompressorInputStream(final File file, final Pack200Strategy mode, final Map<String, String> properties) throws IOException {
-        this(null, file, mode, properties);
+        this(builder().setFile(file).setStrategy(mode).setProperties(properties));
     }
 
     /**
@@ -125,24 +277,7 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @throws IOException if reading fails.
      */
     public Pack200CompressorInputStream(final InputStream inputStream) throws IOException {
-        this(inputStream, Pack200Strategy.IN_MEMORY);
-    }
-
-    private Pack200CompressorInputStream(final InputStream inputStream, final File file, final Pack200Strategy mode, final Map<String, String> properties)
-            throws IOException {
-        this.originalInputStream = inputStream;
-        this.abstractStreamBridge = mode.newStreamBridge();
-        try (JarOutputStream jarOut = new JarOutputStream(abstractStreamBridge)) {
-            final Pack200.Unpacker unpacker = Pack200.newUnpacker();
-            if (properties != null) {
-                unpacker.properties().putAll(properties);
-            }
-            if (file == null) {
-                unpacker.unpack(inputStream, jarOut);
-            } else {
-                unpacker.unpack(file, jarOut);
-            }
-        }
+        this(builder().setInputStream(inputStream));
     }
 
     /**
@@ -155,9 +290,11 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @param inputStream The InputStream from which this object should be created.
      * @param properties  Pack200 properties to use.
      * @throws IOException if reading fails.
+     * @deprecated Use {@link #builder()}.
      */
+    @Deprecated
     public Pack200CompressorInputStream(final InputStream inputStream, final Map<String, String> properties) throws IOException {
-        this(inputStream, Pack200Strategy.IN_MEMORY, properties);
+        this(builder().setInputStream(inputStream).setProperties(properties));
     }
 
     /**
@@ -170,9 +307,11 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @param inputStream The InputStream from which this object should be created.
      * @param mode        The strategy to use.
      * @throws IOException if reading fails.
+     * @deprecated Use {@link #builder()}.
      */
+    @Deprecated
     public Pack200CompressorInputStream(final InputStream inputStream, final Pack200Strategy mode) throws IOException {
-        this(inputStream, null, mode, null);
+        this(builder().setInputStream(inputStream).setStrategy(mode));
     }
 
     /**
@@ -186,9 +325,11 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @param mode        The strategy to use.
      * @param properties  Pack200 properties to use.
      * @throws IOException if reading fails.
+     * @deprecated Use {@link #builder()}.
      */
+    @Deprecated
     public Pack200CompressorInputStream(final InputStream inputStream, final Pack200Strategy mode, final Map<String, String> properties) throws IOException {
-        this(inputStream, null, mode, properties);
+        this(builder().setInputStream(inputStream).setStrategy(mode).setProperties(properties));
     }
 
     @SuppressWarnings("resource") // Does not allocate
