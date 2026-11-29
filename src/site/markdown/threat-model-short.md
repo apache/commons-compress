@@ -47,7 +47,7 @@ and formats from third-party providers.
 | Kind        | Covered                                                                                   | Not covered (trusted input only) |
 |-------------|-------------------------------------------------------------------------------------------|----------------------------------|
 | Archivers   | AR, CPIO, 7z, TAR, ZIP (including JAR and APK)                                            | ARJ, DUMP, LHA                   |
-| Compressors | Brotli, BZIP2, Deflate, Deflate64, GZIP, LZ4, LZMA, Snappy, XZ, Z, Zstandard               | Pack200                          |
+| Compressors | Brotli, BZIP2, Deflate, Deflate64, GZIP, LZ4, LZMA, Snappy, XZ, Z, Zstandard              | Pack200                          |
 
 Coverage applies to every release that contains the format,
 from the release in which it first appeared,
