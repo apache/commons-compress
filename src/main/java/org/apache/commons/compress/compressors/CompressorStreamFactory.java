@@ -527,7 +527,9 @@ public class CompressorStreamFactory implements CompressorStreamProvider {
      * @param decompressUntilEOF if true, decompress until the end of the input; if false, stop after the first stream and leave the input position to point to
      *                           the next byte after the stream. This setting applies to the gzip, bzip2 and XZ formats only.
      * @param memoryLimitInKb    Some streams require allocation of potentially significant byte arrays/tables, and they can offer checks to prevent OOMs on
-     *                           corrupt files. Set the maximum allowed memory allocation in KBs.
+     *                           corrupt files. Set the maximum allowed memory allocation in KiB. For Pack200, this limits only the generated JAR bytes
+     *                           cached in memory, excluding unpacker working memory, unused buffer capacity, and temporary allocations. A negative value
+     *                           leaves the Pack200 cache unlimited.
      *
      * @since 1.14
      */
@@ -633,7 +635,7 @@ public class CompressorStreamFactory implements CompressorStreamProvider {
                 return LZMACompressorInputStream.builder().setInputStream(in).setMemoryLimitKiB(memoryLimitInKb).get();
             }
             if (PACK200.equalsIgnoreCase(name)) {
-                return new Pack200CompressorInputStream(in);
+                return Pack200CompressorInputStream.builder().setInputStream(in).setMemoryLimitKiB(memoryLimitInKb).get();
             }
             if (SNAPPY_RAW.equalsIgnoreCase(name)) {
                 return new SnappyCompressorInputStream(in);

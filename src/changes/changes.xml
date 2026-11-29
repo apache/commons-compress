@@ -136,6 +136,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory, Igor Morgenstern">[Pack200] org.apache.commons.compress.harmony.pack200 now throws Pack200Exception, IllegalArgumentException, IllegalStateException, instead of other runtime exceptions and Error.</action>
       <action type="fix" dev="ppkarwasz" due-to="Raeps">[Pack200] Extract duplicate code in org.apache.commons.compress.harmony.pack200.IntList.</action>
       <action type="fix" dev="pkarwasz" due-to="Piotr P. Karwasz">[Pack200] Simplify `PackingUtils` by leveraging Commons IO.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Pack200] Avoid copying the complete in-memory cache when opening its input view.</action>
       <!-- FIX cpio -->
       <action type="fix" dev="ggregory" due-to="Stan, Gary Gregory">[Cpio] CpioArchiveEntry now throws ArchiveException instead of Arithmetic exception.</action>
       <action type="fix" dev="ggregory" due-to="Stan, Gary Gregory">[Cpio] CpioArchiveInputStream.getNextEntry() now throws a MemoryLimitException instead of OutOfMemoryError when it can't process input greater than available memory.</action>
@@ -241,6 +242,8 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add and use CompressException.requireNonNull(Class, T, String).</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add and use CpioArchiveEntry.setTimeMillis(long).</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add Pack200CompressorInputStream.builder() and Builder; deprecate constructors with strategy or properties parameters.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Add Pack200CompressorInputStream.Builder.setMemoryLimitKiB(int) and apply the CompressorStreamFactory memory limit to the Pack200 JAR cache.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Add AbstractCompressorBuilder to share memory-limit configuration across the Pack200, XZ, and LZMA input stream builders.</action>
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-parent from 85 to 107 #707, #752.</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-lang3 from 3.18.0 to 3.22.0.</action>

@@ -98,7 +98,10 @@ CompressorInputStream input = new CompressorStreamFactory()
         constructor argument that can be used to set an upper limit of
         memory that may be used while decompressing or compressing a
         stream. As of 1.14 this setting only affects decompressing Z,
-        XZ and LZMA compressed streams.</p>
+        XZ and LZMA compressed streams. Since 1.29.0 it also limits the
+        generated JAR bytes cached in memory when unpacking Pack200. For Pack200,
+        unpacker working memory, unused buffer capacity, and temporary allocations
+        are not included in the limit.</p>
         <p>Since Compress 1.19 <code>SevenZFile</code> also has an
         optional constructor to pass an upper memory limit which is supported
         in LZMA compressed streams. Since Compress 1.21 this setting

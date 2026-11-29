@@ -22,10 +22,10 @@ import java.io.IOException;
 import java.io.InputStream;
 
 import org.apache.commons.compress.MemoryLimitException;
+import org.apache.commons.compress.compressors.AbstractCompressorBuilder;
 import org.apache.commons.compress.compressors.CompressorInputStream;
 import org.apache.commons.compress.utils.InputStreamStatistics;
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.io.build.AbstractStreamBuilder;
 import org.apache.commons.io.input.BoundedInputStream;
 import org.tukaani.xz.LZMA2Options;
 import org.tukaani.xz.LZMAInputStream;
@@ -42,23 +42,26 @@ public class LZMACompressorInputStream extends CompressorInputStream implements 
      * Builds a new {@link LZMACompressorInputStream}.
      *
      * <p>
+     * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies to estimated working memory and is expressed in kibibytes (KiB). The default is
+     * {@code -1}, meaning no limit. Construction throws {@link MemoryLimitException} if the estimated memory usage exceeds the configured limit.
+     * </p>
+     *
+     * <p>
      * For example:
      * </p>
      * <pre>{@code
-     * LZMACompressorOutputStream s = LZMACompressorInputStream.builder()
+     * LZMACompressorInputStream s = LZMACompressorInputStream.builder()
      *   .setPath(path)
      *   .get();
      * }
      * </pre>
      *
+     * @since 1.28.0
      * @see #get()
      * @see LZMA2Options
-     * @since 1.28.0
      */
     // @formatter:on
-    public static class Builder extends AbstractStreamBuilder<LZMACompressorInputStream, Builder> {
-
-        private int memoryLimitKiB = -1;
+    public static class Builder extends AbstractCompressorBuilder<LZMACompressorInputStream, Builder> {
 
         /**
          * Constructs a new instance.
@@ -73,22 +76,23 @@ public class LZMACompressorInputStream extends CompressorInputStream implements 
         }
 
         /**
-         * Sets a working memory threshold in kibibytes (KiB).
+         * {@inheritDoc}
          *
-         * @param memoryLimitKiB Sets a working memory threshold in kibibytes (KiB). Processing throws MemoryLimitException if memory use is above this.
-         *                       threshold.
-         * @return {@code this} instance.
+         * <p>
+         * This override preserves the concrete {@code Builder} return type for binary compatibility.
+         * </p>
          */
+        @Override
         public Builder setMemoryLimitKiB(final int memoryLimitKiB) {
-            this.memoryLimitKiB = memoryLimitKiB;
+            super.setMemoryLimitKiB(memoryLimitKiB);
             return this;
         }
     }
 
     /**
-     * Constructs a new builder of {@link LZMACompressorOutputStream}.
+     * Constructs a new builder of {@link LZMACompressorInputStream}.
      *
-     * @return A new builder of {@link LZMACompressorOutputStream}.
+     * @return A new builder of {@link LZMACompressorInputStream}.
      * @since 1.28.0
      */
     public static Builder builder() {
@@ -114,7 +118,7 @@ public class LZMACompressorInputStream extends CompressorInputStream implements 
     @SuppressWarnings("resource") // Caller closes
     private LZMACompressorInputStream(final Builder builder) throws IOException {
         try {
-            in = new LZMAInputStream(countingStream = BoundedInputStream.builder().setInputStream(builder.getInputStream()).get(), builder.memoryLimitKiB);
+            in = new LZMAInputStream(countingStream = BoundedInputStream.builder().setInputStream(builder.getInputStream()).get(), builder.getMemoryLimitKiB());
         } catch (final org.tukaani.xz.MemoryLimitException e) {
             // convert to Commons Compress exception
             throw new MemoryLimitException(e.getMemoryNeeded(), e.getMemoryLimit(), (Throwable) e);

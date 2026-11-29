@@ -31,18 +31,35 @@ public enum Pack200Strategy {
     /** Cache output in memory. */
     IN_MEMORY() {
         @Override
-        AbstractStreamBridge newStreamBridge() {
-            return new InMemoryCachingStreamBridge();
+        AbstractStreamBridge newStreamBridge(final int memoryLimitKiB) {
+            return new InMemoryCachingStreamBridge(memoryLimitKiB);
         }
     },
 
     /** Cache output in a temporary file. */
     TEMP_FILE() {
         @Override
-        AbstractStreamBridge newStreamBridge() throws IOException {
+        AbstractStreamBridge newStreamBridge(final int memoryLimitKiB) throws IOException {
             return new TempFileCachingStreamBridge();
         }
     };
 
-    abstract AbstractStreamBridge newStreamBridge() throws IOException;
+    /**
+     * Creates an unlimited cache.
+     *
+     * @return A new stream bridge.
+     * @throws IOException if the cache cannot be created.
+     */
+    AbstractStreamBridge newStreamBridge() throws IOException {
+        return newStreamBridge(-1);
+    }
+
+    /**
+     * Creates a cache with the given in-memory size limit.
+     *
+     * @param memoryLimitKiB The maximum number of cached kibibytes, or a negative value for no limit. Ignored by {@link #TEMP_FILE}.
+     * @return A new stream bridge.
+     * @throws IOException if the cache cannot be created.
+     */
+    abstract AbstractStreamBridge newStreamBridge(int memoryLimitKiB) throws IOException;
 }

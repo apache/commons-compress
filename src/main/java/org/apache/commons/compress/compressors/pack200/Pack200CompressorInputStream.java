@@ -27,12 +27,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.jar.JarOutputStream;
 
+import org.apache.commons.compress.MemoryLimitException;
+import org.apache.commons.compress.compressors.AbstractCompressorBuilder;
 import org.apache.commons.compress.compressors.CompressorInputStream;
 import org.apache.commons.compress.java.util.jar.Pack200;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.build.AbstractOrigin;
 import org.apache.commons.io.build.AbstractOrigin.FileOrigin;
-import org.apache.commons.io.build.AbstractStreamBuilder;
 
 /**
  * An input stream that decompresses from the Pack200 format to be read as any other stream.
@@ -55,6 +56,20 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * Builds a new {@link Pack200CompressorInputStream}.
      *
      * <p>
+     * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies only to {@link Pack200Strategy#IN_MEMORY}; {@link Pack200Strategy#TEMP_FILE} is unaffected.
+     * The default is {@code -1}. Any negative value means no limit, and zero permits no cached bytes.
+     * </p>
+     *
+     * <p>
+     * The limit counts generated JAR bytes cached, including JAR headers and possibly compressed entries. It does not limit the unpacker's working memory,
+     * unused buffer capacity, or temporary allocations while the cache grows. Unpacking still completes during construction.
+     * </p>
+     *
+     * <p>
+     * If a write would exceed the limit, construction fails with {@link MemoryLimitException} and closes the source stream.
+     * </p>
+     *
+     * <p>
      * For example:
      * </p>
      * <pre>{@code
@@ -68,7 +83,7 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      * @see #get()
      */
     // @formatter:on
-    public static class Builder extends AbstractStreamBuilder<Pack200CompressorInputStream, Builder> {
+    public static class Builder extends AbstractCompressorBuilder<Pack200CompressorInputStream, Builder> {
 
         private Map<String, String> properties;
 
@@ -90,6 +105,7 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
          *
          * @return A new instance.
          * @throws IOException                   if reading or caching fails.
+         * @throws MemoryLimitException          if the in-memory cache would exceed the configured limit.
          * @throws IllegalStateException         if the {@code origin} is {@code null}.
          * @throws UnsupportedOperationException if the origin cannot be converted to an {@link InputStream}.
          * @see AbstractOrigin#getInputStream(java.nio.file.OpenOption...)
@@ -183,7 +199,7 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
     private Pack200CompressorInputStream(final Builder builder) throws IOException {
         final File file = builder.getUnpackFile();
         originalInputStream = file == null ? builder.getInputStream() : null;
-        abstractStreamBridge = builder.strategy.newStreamBridge();
+        abstractStreamBridge = builder.strategy.newStreamBridge(builder.getMemoryLimitKiB());
         try (JarOutputStream jarOut = new JarOutputStream(abstractStreamBridge)) {
             final Pack200.Unpacker unpacker = Pack200.newUnpacker();
             if (builder.properties != null) {
@@ -194,6 +210,9 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
             } else {
                 unpacker.unpack(file, jarOut);
             }
+        } catch (final MemoryLimitException e) {
+            IOUtils.closeQuietly(originalInputStream);
+            throw e;
         }
     }
 
