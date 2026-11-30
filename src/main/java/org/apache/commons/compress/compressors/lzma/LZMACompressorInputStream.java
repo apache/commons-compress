@@ -24,6 +24,7 @@ import java.io.InputStream;
 import org.apache.commons.compress.MemoryLimitException;
 import org.apache.commons.compress.compressors.AbstractCompressorBuilder;
 import org.apache.commons.compress.compressors.CompressorInputStream;
+import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.apache.commons.compress.utils.InputStreamStatistics;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.input.BoundedInputStream;
@@ -43,7 +44,8 @@ public class LZMACompressorInputStream extends CompressorInputStream implements 
      *
      * <p>
      * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies to estimated working memory and is expressed in kibibytes (KiB). The default is
-     * {@code -1}, meaning no limit. Construction throws {@link MemoryLimitException} if the estimated memory usage exceeds the configured limit.
+     * {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB} (1 GiB) since 1.29.0. Use {@code -1} for no configured limit. Construction throws
+     * {@link MemoryLimitException} if the estimated memory usage exceeds the configured limit.
      * </p>
      *
      * <p>
@@ -67,7 +69,7 @@ public class LZMACompressorInputStream extends CompressorInputStream implements 
          * Constructs a new instance.
          */
         public Builder() {
-            // Default constructor
+            super.setMemoryLimitKiB(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB);
         }
 
         @Override
@@ -127,6 +129,10 @@ public class LZMACompressorInputStream extends CompressorInputStream implements 
 
     /**
      * Creates a new input stream that decompresses LZMA-compressed data from the specified input stream.
+     *
+     * <p>
+     * Since 1.29.0, uses {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB}. Use {@link #builder()} to configure a different limit.
+     * </p>
      *
      * @param inputStream where to read the compressed data.
      * @throws IOException if the input is not in the .lzma format, the input is corrupt or truncated, the .lzma headers specify sizes that are not supported by

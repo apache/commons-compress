@@ -30,6 +30,7 @@ import java.util.jar.JarOutputStream;
 import org.apache.commons.compress.MemoryLimitException;
 import org.apache.commons.compress.compressors.AbstractCompressorBuilder;
 import org.apache.commons.compress.compressors.CompressorInputStream;
+import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.apache.commons.compress.java.util.jar.Pack200;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.build.AbstractOrigin;
@@ -43,7 +44,8 @@ import org.apache.commons.io.build.AbstractOrigin.FileOrigin;
  * </p>
  *
  * <p>
- * To build an instance, use {@link Builder}.
+ * To build an instance, use {@link Builder}. Since 1.29.0, builders and constructors use {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB} to limit
+ * the generated JAR bytes cached in memory. Use the builder to configure a different limit. {@link Pack200Strategy#TEMP_FILE} is unaffected.
  * </p>
  *
  * @NotThreadSafe
@@ -57,7 +59,7 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
      *
      * <p>
      * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies only to {@link Pack200Strategy#IN_MEMORY}; {@link Pack200Strategy#TEMP_FILE} is unaffected.
-     * The default is {@code -1}. Any negative value means no limit, and zero permits no cached bytes.
+     * The default is {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB} (1 GiB). Any negative value means no limit, and zero permits no cached bytes.
      * </p>
      *
      * <p>
@@ -93,7 +95,7 @@ public class Pack200CompressorInputStream extends CompressorInputStream {
          * Constructs a new builder of {@link Pack200CompressorInputStream}.
          */
         public Builder() {
-            // empty
+            super.setMemoryLimitKiB(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB);
         }
 
         /**
