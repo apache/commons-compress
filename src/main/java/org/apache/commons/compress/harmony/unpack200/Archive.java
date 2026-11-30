@@ -70,12 +70,20 @@ public class Archive {
     private final boolean closeStreams;
 
     /**
-     * Creates an Archive with streams for the input and output files. Note: If you use this method then calling {@link #setRemovePackFile(boolean)} will have
-     * no effect.
+     * Creates an Archive with streams for the input and output files.
      *
-     * @param inputStream  The input stream, preferably a {@link BoundedInputStream}. The bound can the file size.
+     * <p>
+     * A {@link BoundedInputStream} can supply a known input bound, such as the file size. Its remaining allowance is preserved when buffering is added.
+     * For GZIP input, this bound applies to the compressed bytes, not the decompressed Pack200 data.
+     * </p>
+     *
+     * <p>
+     * Calling {@link #unpack()} leaves both streams open.
+     * </p>
+     *
+     * @param inputStream  The input stream, preferably a {@link BoundedInputStream} with a known bound.
      * @param outputStream The JAR output stream.
-     * @throws IOException if an I/O error occurs
+     * @throws IOException if an I/O error occurs.
      */
     public Archive(final InputStream inputStream, final JarOutputStream outputStream) throws IOException {
         this.inputStream = Pack200UnpackerAdapter.newBoundedInputStream(inputStream);
@@ -184,14 +192,16 @@ public class Archive {
     /**
      * Unpacks the Archive from the input file to the output file.
      *
-     * @throws Pack200Exception Never thrown.
-     * @throws IOException if an I/O error has occurred.
+     * @throws Pack200Exception if the Pack200 data is invalid.
+     * @throws IOException     if an I/O error has occurred.
      */
     public void unpack() throws Pack200Exception, IOException {
         outputStream.setComment("PACK200");
         try {
             if (!inputStream.markSupported()) {
-                inputStream = new BoundedInputStream(new BufferedInputStream(inputStream));
+                // Preserve the remaining allowance, including bytes consumed before unpacking.
+                inputStream = BoundedInputStream.builder().setInputStream(new BufferedInputStream(inputStream))
+                        .setMaxCount(inputStream.getMaxCount()).setCount(inputStream.getCount()).get();
                 if (!inputStream.markSupported()) {
                     throw new IllegalStateException();
                 }
@@ -199,7 +209,8 @@ public class Archive {
             inputStream.mark(2);
             if ((inputStream.read() & 0xFF | (inputStream.read() & 0xFF) << 8) == GZIPInputStream.GZIP_MAGIC) {
                 inputStream.reset();
-                inputStream = new BoundedInputStream(new BufferedInputStream(new GZIPInputStream(inputStream)));
+                // The compressed input retains its bound; the inflated length is unknown.
+                inputStream = BoundedInputStream.builder().setInputStream(new BufferedInputStream(new GZIPInputStream(inputStream))).get();
             } else {
                 inputStream.reset();
             }
