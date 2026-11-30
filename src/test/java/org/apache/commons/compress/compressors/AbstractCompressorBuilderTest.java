@@ -34,6 +34,7 @@ import org.apache.commons.compress.compressors.lzma.LZMACompressorInputStream;
 import org.apache.commons.compress.compressors.pack200.Pack200CompressorInputStream;
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 import org.apache.commons.io.IOUtils;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -41,6 +42,17 @@ import org.junit.jupiter.params.provider.EnumSource;
  * Tests shared memory-limit configuration through the concrete compressor builders.
  */
 class AbstractCompressorBuilderTest extends AbstractTest {
+
+    /**
+     * Uses the base builder's default configuration.
+     */
+    private static class CustomBuilder extends AbstractCompressorBuilder<CompressorInputStream, CustomBuilder> {
+
+        @Override
+        public CompressorInputStream get() {
+            throw new UnsupportedOperationException();
+        }
+    }
 
     private enum Format {
 
@@ -71,11 +83,30 @@ class AbstractCompressorBuilderTest extends AbstractTest {
         }
     }
 
+    @Test
+    void testCustomBuilderRetainsUnlimitedDefault() {
+        assertEquals(-1, new CustomBuilder().getMemoryLimitKiB());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Format.class, names = { "LZMA", "XZ", "XZ_CONCATENATED" })
+    void testMemoryLimitBoundary(final Format format) throws IOException {
+        final AbstractCompressorBuilder<? extends CompressorInputStream, ?> builder = builder(format);
+        final byte[] expected = decompress(builder);
+        builder.setMemoryLimitKiB(0);
+        final MemoryLimitException exception = assertThrows(MemoryLimitException.class, () -> decompress(builder));
+        final int requiredKiB = Math.toIntExact(exception.getMemoryNeededInKb());
+        builder.setMemoryLimitKiB(requiredKiB);
+        assertArrayEquals(expected, decompress(builder));
+        builder.setMemoryLimitKiB(requiredKiB - 1);
+        assertThrows(MemoryLimitException.class, () -> decompress(builder));
+    }
+
     @ParameterizedTest
     @EnumSource(Format.class)
     void testMemoryLimit(final Format format) throws IOException {
         final AbstractCompressorBuilder<? extends CompressorInputStream, ?> builder = builder(format);
-        assertEquals(-1, builder.getMemoryLimitKiB());
+        assertEquals(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB, builder.getMemoryLimitKiB());
         final byte[] expected = decompress(builder);
         assertTrue(expected.length > 0);
         assertSame(builder, builder.setMemoryLimitKiB(0));
@@ -87,4 +118,5 @@ class AbstractCompressorBuilderTest extends AbstractTest {
         assertSame(builder, builder.setMemoryLimitKiB(-1));
         assertArrayEquals(expected, decompress(builder));
     }
+
 }

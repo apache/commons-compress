@@ -51,8 +51,8 @@ public abstract class AbstractCompressorBuilder<T, B extends AbstractCompressorB
      * Sets the memory limit in kibibytes (KiB).
      *
      * <p>
-     * The default is {@code -1}, meaning no configured limit. The memory covered by this setting depends on the compressor implementation. See the concrete
-     * builder for details.
+     * The default and the memory covered by this setting depend on the compressor implementation. The base builder's no-argument constructor uses
+     * {@code -1}, meaning no configured limit. See the concrete builder for details.
      * </p>
      *
      * @param memoryLimitKiB The memory limit in kibibytes, or {@code -1} for no configured limit.
