@@ -58,8 +58,10 @@ public abstract class SwitchForm extends VariableInstructionForm {
             replacementTargets[index] = targetValue - sourceValue;
         }
         final int[] rewriteArray = byteCode.getRewrite();
-        for (int index = 0; index < numberOfLabels; index++) {
-            setRewrite4Bytes(replacementTargets[index], rewriteArray);
+        // Resume after each operand so that all labels are filled in a single forward scan.
+        int nextPosition = 0;
+        for (final int replacementTarget : replacementTargets) {
+            nextPosition = setNextRewrite4Bytes(replacementTarget, rewriteArray, nextPosition);
         }
     }
 
