@@ -123,7 +123,10 @@ CompressorInputStream input = new CompressorStreamFactory()
         <p>Since Compress 1.19 <code>SevenZFile</code> also has an
         optional constructor to pass an upper memory limit which is supported
         in LZMA compressed streams. Since Compress 1.21 this setting
-        also is taken into account when reading the metadata of an archive.</p>
+        also is taken into account when reading the metadata of an archive.
+        Since 1.29.0, the declared decoded header size, rounded up to KiB, is
+        checked against this limit before creating the header decoders, regardless
+        of their codec. The limit is not an exact bound on total JVM heap usage.</p>
         <p>For the Snappy and LZ4 formats the amount of memory used
         during compression is directly proportional to the window
         size.</p>

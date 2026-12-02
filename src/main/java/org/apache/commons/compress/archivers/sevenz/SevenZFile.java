@@ -174,8 +174,8 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
      * </p>
      *
      * <p>
-     * Archive metadata usage is estimated, including the arrays holding substream sizes, CRCs, and CRC flags. The limit is not an exact bound on total JVM heap
-     * usage.
+     * Archive metadata usage is estimated, including the arrays holding substream sizes, CRCs, and CRC flags. Since 1.29.0, the declared decoded header size
+     * is also checked against the limit before creating its decoders, regardless of the codec. The limit is not an exact bound on total JVM heap usage.
      * </p>
      *
      * @since 1.26.0
@@ -644,6 +644,8 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
             final byte[] password = builder.password;
             archive = readHeaders(password);
             this.password = password != null ? Arrays.copyOf(password, password.length) : null;
+        } catch (final IOException e) {
+            throw IOUtils.closeQuietlySuppress(channel, e);
         } catch (final ArithmeticException | IllegalArgumentException e) {
             throw IOUtils.closeQuietlySuppress(channel, new ArchiveException(e));
         }
@@ -1420,6 +1422,9 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
         }
         // FIXME: merge with buildDecodingStream()/buildDecoderStack() at some stage?
         final Folder folder = archive.folders[0];
+        final int unpackSize = toNonNegativeInt("header", folder.getUnpackSize());
+        // Check the decoded header size, rounded up to KiB, before allocating decoder buffers.
+        MemoryLimitException.checkKiB((unpackSize + 1023L) / 1024, maxMemoryLimitKiB);
         final int firstPackStreamIndex = 0;
         final long folderOffset = SIGNATURE_HEADER_SIZE + archive.packPos;
         channel.position(folderOffset);
@@ -1441,7 +1446,6 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                     .get();
             // @formatter:on
         }
-        final int unpackSize = toNonNegativeInt("header", folder.getUnpackSize());
         final byte[] nextHeader = org.apache.commons.compress.utils.IOUtils.readRange(inputStreamStack, unpackSize);
         if (nextHeader.length < unpackSize) {
             throw new ArchiveException("Premature end of stream");
