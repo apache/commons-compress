@@ -18,7 +18,7 @@
  */
 package org.apache.commons.compress.compressors;
 
-import org.apache.commons.io.build.AbstractStreamBuilder;
+import org.apache.commons.compress.AbstractCompressBuilder;
 
 /**
  * Base class for compressor stream builders.
@@ -27,39 +27,12 @@ import org.apache.commons.io.build.AbstractStreamBuilder;
  * @param <B> The type of the concrete builder subclass.
  * @since 1.29.0
  */
-public abstract class AbstractCompressorBuilder<T, B extends AbstractCompressorBuilder<T, B>> extends AbstractStreamBuilder<T, B> {
-
-    private int memoryLimitKiB = -1;
+public abstract class AbstractCompressorBuilder<T, B extends AbstractCompressorBuilder<T, B>> extends AbstractCompressBuilder<T, B> {
 
     /**
      * Constructs a new instance.
      */
     protected AbstractCompressorBuilder() {
         // empty
-    }
-
-    /**
-     * Gets the memory limit in kibibytes (KiB).
-     *
-     * @return The memory limit in kibibytes, or {@code -1} for no configured limit.
-     */
-    public int getMemoryLimitKiB() {
-        return memoryLimitKiB;
-    }
-
-    /**
-     * Sets the memory limit in kibibytes (KiB).
-     *
-     * <p>
-     * The default and the memory covered by this setting depend on the compressor implementation. The base builder's no-argument constructor uses
-     * {@code -1}, meaning no configured limit. See the concrete builder for details.
-     * </p>
-     *
-     * @param memoryLimitKiB The memory limit in kibibytes, or {@code -1} for no configured limit.
-     * @return {@code this} instance.
-     */
-    public B setMemoryLimitKiB(final int memoryLimitKiB) {
-        this.memoryLimitKiB = memoryLimitKiB;
-        return asThis();
     }
 }
