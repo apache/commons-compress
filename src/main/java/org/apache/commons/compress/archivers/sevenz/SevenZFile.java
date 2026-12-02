@@ -167,6 +167,11 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     /**
      * Builds new instances of {@link SevenZFile}.
      *
+     * <p>
+     * The memory limit applies to archive parsing and LZMA and LZMA2 decoding. Other codecs do not honor this setting. The default is
+     * {@link Integer#MAX_VALUE} kibibytes (KiB). Negative values do not mean no configured limit for this builder.
+     * </p>
+     *
      * @since 1.26.0
      */
     public static class Builder extends AbstractArchiveBuilder<SevenZFile, Builder> {
@@ -178,7 +183,6 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
         private String defaultName = DEFAULT_FILE_NAME;
         private String name;
         private byte[] password;
-        private int maxMemoryLimitKiB = MEMORY_LIMIT_KIB;
         private boolean useDefaultNameForUnnamedEntries = USE_DEFAULTNAME_FOR_UNNAMED_ENTRIES;
         private boolean tryToRecoverBrokenArchives = TRY_TO_RECOVER_BROKEN_ARCHIVES;
 
@@ -186,7 +190,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
          * Constructs a new instance.
          */
         public Builder() {
-            // Default constructor
+            super.setMemoryLimitKiB(MEMORY_LIMIT_KIB);
         }
 
         /**
@@ -232,8 +236,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
          * @return {@code this} instance.
          */
         public Builder setMaxMemoryLimitKb(final int maxMemoryLimitKb) {
-            this.maxMemoryLimitKiB = maxMemoryLimitKb * 1000 / 1024;
-            return this;
+            return super.setMemoryLimitKb(maxMemoryLimitKb);
         }
 
         /**
@@ -247,8 +250,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
          * @since 1.28.0
          */
         public Builder setMaxMemoryLimitKiB(final int maxMemoryLimitKiB) {
-            this.maxMemoryLimitKiB = maxMemoryLimitKiB;
-            return this;
+            return super.setMemoryLimitKiB(maxMemoryLimitKiB);
         }
 
         Builder setName(final String name) {
@@ -258,7 +260,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
 
         Builder setOptions(final SevenZFileOptions options) {
             Objects.requireNonNull(options, "options");
-            this.maxMemoryLimitKiB = options.getMaxMemoryLimitInKb();
+            super.setMemoryLimitKiB(options.getMaxMemoryLimitInKb());
             this.useDefaultNameForUnnamedEntries = options.getUseDefaultNameForUnnamedEntries();
             this.tryToRecoverBrokenArchives = options.getTryToRecoverBrokenArchives();
             return this;
@@ -630,7 +632,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
         try {
             this.fileName = builder.getName();
             this.maxEntryNameLength = builder.getMaxEntryNameLength();
-            this.maxMemoryLimitKiB = builder.maxMemoryLimitKiB;
+            this.maxMemoryLimitKiB = builder.getMemoryLimitKiB();
             this.useDefaultNameForUnnamedEntries = builder.useDefaultNameForUnnamedEntries;
             this.tryToRecoverBrokenArchives = builder.tryToRecoverBrokenArchives;
             final byte[] password = builder.password;

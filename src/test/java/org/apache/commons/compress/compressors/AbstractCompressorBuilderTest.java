@@ -115,6 +115,9 @@ class AbstractCompressorBuilderTest extends AbstractTest {
         assertSame(builder, builder.setMemoryLimitKiB(100_000));
         assertEquals(100_000, builder.getMemoryLimitKiB());
         assertArrayEquals(expected, decompress(builder));
+        assertSame(builder, builder.setMemoryLimitKb(102_400));
+        assertEquals(100_000, builder.getMemoryLimitKiB());
+        assertArrayEquals(expected, decompress(builder));
         assertSame(builder, builder.setMemoryLimitKiB(-1));
         assertArrayEquals(expected, decompress(builder));
     }
