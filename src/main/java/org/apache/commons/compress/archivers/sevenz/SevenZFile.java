@@ -82,7 +82,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
         private long numberOfCoders;
         private long numberOfOutStreams;
         private long numberOfInStreams;
-        private long numberOfUnpackSubStreams;
+        private int numberOfUnpackSubStreams;
         private int numberOfFolders;
         private BitSet folderHasCrc;
         private int numberOfEntries;
@@ -101,7 +101,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
             if (numberOfEntriesWithStream > numberOfUnpackSubStreams) {
                 throw new ArchiveException("7z archive doesn't contain enough substreams for entries");
             }
-            MemoryLimitException.checkKiB(bytesToKiB(estimateSizeBytes()), maxMemoryLimitKiB);
+            MemoryLimitException.checkKiB((estimateSizeBytes() + 1023) / 1024, maxMemoryLimitKiB);
         }
 
         private long bindPairSize() {
@@ -141,6 +141,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                     + (numberOfOutStreams - numberOfFolders) * bindPairSize() /* bindPairs in Folder */
                     + 8L * (numberOfInStreams - numberOfOutStreams + numberOfFolders) /* packedStreams in Folder */
                     + 8L * numberOfOutStreams /* unpackSizes in Folder */
+                    + SubStreamsInfo.estimateSizeBytes(numberOfUnpackSubStreams)
                     + numberOfEntries * entrySize() /* files in Archive */
                     + streamMapSize();
             return 2 * lowerBound /* conservative guess */;
@@ -170,6 +171,11 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
      * <p>
      * The memory limit applies to archive parsing and LZMA and LZMA2 decoding. Other codecs do not honor this setting. The default is
      * {@link Integer#MAX_VALUE} kibibytes (KiB). Negative values do not mean no configured limit for this builder.
+     * </p>
+     *
+     * <p>
+     * Archive metadata usage is estimated, including the arrays holding substream sizes, CRCs, and CRC flags. The limit is not an exact bound on total JVM heap
+     * usage.
      * </p>
      *
      * @since 1.26.0
@@ -2177,17 +2183,24 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     private void sanityCheckSubStreamsInfo(final ByteBuffer header, final ArchiveStatistics stats) throws IOException {
         int nid = getUnsignedByte(header);
         final List<Integer> numUnpackSubStreamsPerFolder = new LinkedList<>();
+        long numUnpackSizes = 0;
         if (nid == NID.kNumUnpackStream) {
+            stats.numberOfUnpackSubStreams = 0;
             for (int i = 0; i < stats.numberOfFolders; i++) {
-                numUnpackSubStreamsPerFolder.add(readUint64ToIntExact(header, "numStreams"));
+                final int numStreams = readUint64ToIntExact(header, "numStreams");
+                numUnpackSubStreamsPerFolder.add(numStreams);
+                stats.numberOfUnpackSubStreams = accumulate(stats.numberOfUnpackSubStreams, numStreams, "totalUnpackStreams");
+                numUnpackSizes += Math.max(0, numStreams - 1);
             }
-            stats.numberOfUnpackSubStreams = numUnpackSubStreamsPerFolder.stream().mapToLong(Integer::longValue).sum();
             nid = getUnsignedByte(header);
         } else {
             stats.numberOfUnpackSubStreams = stats.numberOfFolders;
         }
-        toNonNegativeInt("totalUnpackStreams", stats.numberOfUnpackSubStreams);
+        if (numUnpackSizes > 0 && nid != NID.kSize) {
+            throw new ArchiveException("7z archive: Missing substream sizes");
+        }
         if (nid == NID.kSize) {
+            ensureRemaining(header, MIN_UINT64_BYTES * numUnpackSizes);
             for (final int numUnpackSubStreams : numUnpackSubStreamsPerFolder) {
                 if (numUnpackSubStreams == 0) {
                     continue;
