@@ -39,6 +39,11 @@ final class AES256Options {
 
     private static final byte[] EMPTY_BYTE_ARRAY = {};
 
+    /**
+     * Base-2 logarithm of the number of key derivation iterations.
+     */
+    private static final int NUM_CYCLES_POWER = 19;
+
     static final String ALGORITHM = "AES";
 
     static final String TRANSFORMATION = "AES/CBC/NoPadding";
@@ -57,10 +62,7 @@ final class AES256Options {
         return bytes;
     }
 
-    private final byte[] salt;
     private final byte[] iv;
-
-    private final int numCyclesPower;
 
     private final SecretKey aesKey;
 
@@ -71,35 +73,19 @@ final class AES256Options {
      * @throws ArchiveException if key derivation or IV generation fails.
      */
     AES256Options(final char[] password) throws ArchiveException {
-        this(password, EMPTY_BYTE_ARRAY, randomBytes(16), 19);
+        iv = randomBytes(16);
+        aesKey = newSecretKeySpec(AES256SHA256Decoder.sha256Password(password, NUM_CYCLES_POWER, EMPTY_BYTE_ARRAY));
     }
 
     /**
-     * Creates encryption options by deriving an AES key from the password.
+     * Creates options sharing the derived key with a fresh random IV.
      *
-     * @param password       password used for encryption.
-     * @param salt           salt used for key derivation.
-     * @param iv             initialization vector used for encryption.
-     * @param numCyclesPower base-2 logarithm of the number of key derivation iterations.
-     * @throws ArchiveException if key derivation fails.
+     * @param options the options whose derived key to reuse.
+     * @throws ArchiveException if IV generation fails.
      */
-    AES256Options(final char[] password, final byte[] salt, final byte[] iv, final int numCyclesPower) throws ArchiveException {
-        this(newSecretKeySpec(AES256SHA256Decoder.sha256Password(password, numCyclesPower, salt)), salt, iv, numCyclesPower);
-    }
-
-    /**
-     * Creates encryption options using an already derived key.
-     *
-     * @param aesKey         the derived AES key.
-     * @param salt           salt used to derive the key.
-     * @param iv             initialization vector used for encryption.
-     * @param numCyclesPower base-2 logarithm of the number of key derivation iterations.
-     */
-    private AES256Options(final SecretKey aesKey, final byte[] salt, final byte[] iv, final int numCyclesPower) {
-        this.aesKey = aesKey;
-        this.salt = salt;
-        this.iv = iv;
-        this.numCyclesPower = numCyclesPower;
+    private AES256Options(final AES256Options options) throws ArchiveException {
+        aesKey = options.aesKey;
+        iv = randomBytes(16);
     }
 
     byte[] getIv() {
@@ -107,11 +93,11 @@ final class AES256Options {
     }
 
     int getNumCyclesPower() {
-        return numCyclesPower;
+        return NUM_CYCLES_POWER;
     }
 
     byte[] getSalt() {
-        return salt;
+        return EMPTY_BYTE_ARRAY;
     }
 
     /**
@@ -142,6 +128,6 @@ final class AES256Options {
      * @throws ArchiveException if IV generation fails.
      */
     AES256Options withFreshIv() throws ArchiveException {
-        return new AES256Options(aesKey, salt, randomBytes(16), numCyclesPower);
+        return new AES256Options(this);
     }
 }
