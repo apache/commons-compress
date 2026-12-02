@@ -62,43 +62,44 @@ final class AES256Options {
 
     private final int numCyclesPower;
 
-    private final Cipher cipher;
+    private final SecretKey aesKey;
 
     /**
-     * Creates a new AES256Options with a random salt and IV.
+     * Creates encryption options with an empty salt and a random IV.
      *
      * @param password password used for encryption.
-     * @throws ArchiveException No strong secure random available to generate strong AES key.
+     * @throws ArchiveException if key derivation or IV generation fails.
      */
     AES256Options(final char[] password) throws ArchiveException {
         this(password, EMPTY_BYTE_ARRAY, randomBytes(16), 19);
     }
 
     /**
+     * Creates encryption options by deriving an AES key from the password.
+     *
      * @param password       password used for encryption.
-     * @param salt           for password hash salting (enforce password security).
-     * @param iv             Initialization Vector (IV) used by cipher algorithm.
-     * @param numCyclesPower another password security enforcer parameter that controls the cycles of password hashing. More the this number is high, more
-     *                       security you'll have but also high CPU usage.
-     * @throws ArchiveException Encryption error (Check JCE Unlimited Strength Jurisdiction Policy Files installation).
+     * @param salt           salt used for key derivation.
+     * @param iv             initialization vector used for encryption.
+     * @param numCyclesPower base-2 logarithm of the number of key derivation iterations.
+     * @throws ArchiveException if key derivation fails.
      */
     AES256Options(final char[] password, final byte[] salt, final byte[] iv, final int numCyclesPower) throws ArchiveException {
+        this(newSecretKeySpec(AES256SHA256Decoder.sha256Password(password, numCyclesPower, salt)), salt, iv, numCyclesPower);
+    }
+
+    /**
+     * Creates encryption options using an already derived key.
+     *
+     * @param aesKey         the derived AES key.
+     * @param salt           salt used to derive the key.
+     * @param iv             initialization vector used for encryption.
+     * @param numCyclesPower base-2 logarithm of the number of key derivation iterations.
+     */
+    private AES256Options(final SecretKey aesKey, final byte[] salt, final byte[] iv, final int numCyclesPower) {
+        this.aesKey = aesKey;
         this.salt = salt;
         this.iv = iv;
         this.numCyclesPower = numCyclesPower;
-        // NOTE: for security purposes, password is wrapped in a Cipher as soon as possible to not stay in memory
-        final byte[] aesKeyBytes = AES256SHA256Decoder.sha256Password(password, numCyclesPower, salt);
-        final SecretKey aesKey = newSecretKeySpec(aesKeyBytes);
-        try {
-            cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, aesKey, new IvParameterSpec(iv));
-        } catch (final GeneralSecurityException e) {
-            throw new ArchiveException("Encryption error (Check JCE Unlimited Strength Jurisdiction Policy Files installation).", (Throwable) e);
-        }
-    }
-
-    Cipher getCipher() {
-        return cipher;
     }
 
     byte[] getIv() {
@@ -111,5 +112,36 @@ final class AES256Options {
 
     byte[] getSalt() {
         return salt;
+    }
+
+    /**
+     * Creates an initialized cipher for one encoder stream.
+     *
+     * @return a new cipher using this key and IV.
+     * @throws ArchiveException if the cipher cannot be initialized.
+     */
+    Cipher newCipher() throws ArchiveException {
+        try {
+            final Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+            cipher.init(Cipher.ENCRYPT_MODE, aesKey, new IvParameterSpec(iv));
+            return cipher;
+        } catch (final GeneralSecurityException e) {
+            throw new ArchiveException("Encryption error (Check JCE Unlimited Strength Jurisdiction Policy Files installation).", (Throwable) e);
+        }
+    }
+
+    /**
+     * Creates options with the same derived key and a fresh random IV.
+     *
+     * <p>
+     * CBC requires an unpredictable IV for each independently encrypted stream. Reusing an IV with the same key reveals matching leading blocks of the
+     * encryption input. The salt and cycle count are preserved, and the expensive key derivation is not repeated.
+     * </p>
+     *
+     * @return options with a fresh random IV.
+     * @throws ArchiveException if IV generation fails.
+     */
+    AES256Options withFreshIv() throws ArchiveException {
+        return new AES256Options(aesKey, salt, randomBytes(16), numCyclesPower);
     }
 }

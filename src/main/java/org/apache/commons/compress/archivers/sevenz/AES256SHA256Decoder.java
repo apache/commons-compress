@@ -142,9 +142,10 @@ final class AES256SHA256Decoder extends AbstractCoder {
         private final byte[] cipherBlockBuffer;
         private int count;
 
-        private AES256SHA256DecoderOutputStream(final AES256Options opts, final OutputStream out) {
-            cipherOutputStream = new CipherOutputStream(out, opts.getCipher());
-            cipherBlockSize = opts.getCipher().getBlockSize();
+        private AES256SHA256DecoderOutputStream(final AES256Options opts, final OutputStream out) throws ArchiveException {
+            final Cipher cipher = opts.newCipher();
+            cipherOutputStream = new CipherOutputStream(out, cipher);
+            cipherBlockSize = cipher.getBlockSize();
             cipherBlockBuffer = new byte[cipherBlockSize];
         }
 
