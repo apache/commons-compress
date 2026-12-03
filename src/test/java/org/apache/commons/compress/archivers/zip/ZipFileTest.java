@@ -73,6 +73,8 @@ import org.junit.Assume;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import io.airlift.compress.zstd.ZstdInputStream;
 
@@ -121,6 +123,28 @@ class ZipFileTest extends AbstractArchiveFileTest<ZipArchiveEntry> {
             zos.closeArchiveEntry();
         }
         return bos.toByteArray();
+    }
+
+    private static byte[] createZipWithUnicodeExtraFields(final boolean divergentLocalFileHeaderName) throws IOException {
+        final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (ZipArchiveOutputStream zos = new ZipArchiveOutputStream(bos)) {
+            zos.setUseLanguageEncodingFlag(false);
+            final ZipArchiveEntry entry = new ZipArchiveEntry("other.txt");
+            entry.setComment("resume");
+            entry.addExtraField(new UnicodePathExtraField("local.txt", "other.txt".getBytes(UTF_8)));
+            entry.addExtraField(new UnicodeCommentExtraField("r\u00e9sum\u00e9", "resume".getBytes(UTF_8)));
+            zos.putArchiveEntry(entry);
+            zos.write("content".getBytes(UTF_8));
+            zos.closeArchiveEntry();
+        }
+        final byte[] data = bos.toByteArray();
+        if (divergentLocalFileHeaderName) {
+            // Replace only the local name with an equally long name, preserving all sizes and offsets.
+            final byte[] localName = "local.txt".getBytes(UTF_8);
+            assertEquals(localName.length, ZipShort.getValue(data, 26));
+            System.arraycopy(localName, 0, data, 30, localName.length);
+        }
+        return data;
     }
 
     private static int indexOfSignature(final byte[] data, final byte[] signature) {
@@ -476,6 +500,50 @@ class ZipFileTest extends AbstractArchiveFileTest<ZipArchiveEntry> {
     }
 
     @Test
+    void testDivergentLocalFileHeaderNamePreservesUnicodeComment() throws IOException {
+        try (ZipFile zipFile = ZipFile.builder().setByteArray(createZipWithUnicodeExtraFields(true)).get()) {
+            final ZipArchiveEntry entry = zipFile.getEntries().nextElement();
+            assertTrue(entry.isLocalFileHeaderNameDivergent());
+            assertEquals("r\u00e9sum\u00e9", entry.getComment());
+            assertEquals(ZipArchiveEntry.CommentSource.UNICODE_EXTRA_FIELD, entry.getCommentSource());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testDivergentLocalFileHeaderNamePreservesUnicodeName(final boolean explicitlyDisableRejection) throws IOException {
+        final byte[] data = createZipWithUnicodeExtraFields(true);
+        final ZipFile.Builder builder = ZipFile.builder().setByteArray(data);
+        if (explicitlyDisableRejection) {
+            builder.setRejectLocalFileHeaderNameDivergence(false);
+        }
+        try (ZipFile zipFile = builder.get(); ZipArchiveInputStream stream = ZipArchiveInputStream.builder().setByteArray(data).get()) {
+            final ZipArchiveEntry entry = zipFile.getEntries().nextElement();
+            assertTrue(entry.isLocalFileHeaderNameDivergent());
+            assertArrayEquals("other.txt".getBytes(UTF_8), entry.getRawName());
+            assertEquals("local.txt", entry.getName());
+            assertEquals(ZipArchiveEntry.NameSource.UNICODE_EXTRA_FIELD, entry.getNameSource());
+            assertEquals(entry, zipFile.getEntry("local.txt"));
+            assertNull(zipFile.getEntry("other.txt"));
+            assertEquals(entry.getName(), stream.getNextEntry().getName());
+            try (InputStream input = zipFile.getInputStream(entry)) {
+                assertArrayEquals("content".getBytes(UTF_8), IOUtils.toByteArray(input));
+            }
+            assertArrayEquals("content".getBytes(UTF_8), IOUtils.toByteArray(stream));
+        }
+    }
+
+    @Test
+    void testDivergentLocalFileHeaderNameWithUnicodeExtraFieldsDisabled() throws IOException {
+        try (ZipFile zipFile = ZipFile.builder().setByteArray(createZipWithUnicodeExtraFields(true)).setUseUnicodeExtraFields(false).get()) {
+            final ZipArchiveEntry entry = zipFile.getEntries().nextElement();
+            assertTrue(entry.isLocalFileHeaderNameDivergent());
+            assertEquals("other.txt", entry.getName());
+            assertEquals("resume", entry.getComment());
+        }
+    }
+
+    @Test
     void testDoubleClose() throws Exception {
         readOrderTest();
         zf.close();
@@ -721,6 +789,16 @@ class ZipFileTest extends AbstractArchiveFileTest<ZipArchiveEntry> {
         }
         for (final ZipArchiveEntry entry : Collections.list(zf.getEntries())) {
             assertAllReadMethods(content.get(entry.getName()), zf, entry);
+        }
+    }
+
+    @Test
+    void testIgnoreLocalFileHeaderDisablesNameRejection() throws IOException {
+        try (ZipFile zipFile = ZipFile.builder().setByteArray(createZipWithUnicodeExtraFields(true)).setIgnoreLocalFileHeader(true)
+                .setRejectLocalFileHeaderNameDivergence(true).get()) {
+            final ZipArchiveEntry entry = zipFile.getEntries().nextElement();
+            assertFalse(entry.isLocalFileHeaderNameDivergent());
+            assertEquals("other.txt", entry.getName());
         }
     }
 
@@ -1040,6 +1118,22 @@ class ZipFileTest extends AbstractArchiveFileTest<ZipArchiveEntry> {
             assertThrows(IllegalStateException.class, () -> outputStream.writePreamble(ArrayUtils.EMPTY_BYTE_ARRAY));
             outputStream.closeArchiveEntry();
         }
+    }
+
+    @Test
+    void testRejectDivergentLocalFileHeaderNameAcceptsMatchingNames() throws IOException {
+        try (ZipFile zipFile = ZipFile.builder().setByteArray(createZipWithUnicodeExtraFields(false)).setRejectLocalFileHeaderNameDivergence(true).get()) {
+            final ZipArchiveEntry entry = zipFile.getEntries().nextElement();
+            assertFalse(entry.isLocalFileHeaderNameDivergent());
+            assertEquals("local.txt", entry.getName());
+            assertEquals("r\u00e9sum\u00e9", entry.getComment());
+        }
+    }
+
+    @Test
+    void testRejectDivergentLocalFileHeaderNameWithUnicodeExtraFields() throws IOException {
+        final byte[] data = createZipWithUnicodeExtraFields(true);
+        assertThrows(ArchiveException.class, () -> ZipFile.builder().setByteArray(data).setRejectLocalFileHeaderNameDivergence(true).get());
     }
 
     @Test
