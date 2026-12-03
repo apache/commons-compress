@@ -50,6 +50,7 @@ import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.function.IOStream;
 import org.apache.commons.io.input.BoundedInputStream;
 import org.apache.commons.io.input.ChecksumInputStream;
+import org.apache.commons.lang3.ArrayFill;
 import org.apache.commons.lang3.ArrayUtils;
 
 /**
@@ -623,6 +624,10 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     private int currentFolderIndex = -1;
     private InputStream currentFolderInputStream;
     private byte[] password;
+    /**
+     * Derived keys shared by this archive's encrypted header and entries.
+     */
+    private final AES256SHA256KeyCache keyCache;
     private long compressedBytesReadFromCurrentEntry;
     private long uncompressedBytesReadFromCurrentEntry;
     private final ArrayList<InputStream> deferredBlockStreams = new ArrayList<>();
@@ -634,20 +639,36 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     private final int maxEntryNameLength;
 
     private SevenZFile(final Builder builder) throws IOException {
-        this.channel = builder.getChannel(SeekableByteChannel.class);
+        this(builder, new AES256SHA256KeyCache());
+    }
+
+    /**
+     * Opens an archive with an empty key cache whose ownership transfers to this archive.
+     *
+     * @param builder the source and decoding options.
+     * @param keyCache the cache shared by header and entry decoding and closed with this archive.
+     * @throws IOException if opening or reading the archive fails.
+     */
+    SevenZFile(final Builder builder, final AES256SHA256KeyCache keyCache) throws IOException {
+        this.keyCache = keyCache;
         try {
-            this.fileName = builder.getName();
-            this.maxEntryNameLength = builder.getMaxEntryNameLength();
-            this.maxMemoryLimitKiB = builder.getMemoryLimitKiB();
-            this.useDefaultNameForUnnamedEntries = builder.useDefaultNameForUnnamedEntries;
-            this.tryToRecoverBrokenArchives = builder.tryToRecoverBrokenArchives;
-            final byte[] password = builder.password;
-            archive = readHeaders(password);
-            this.password = password != null ? Arrays.copyOf(password, password.length) : null;
-        } catch (final IOException e) {
-            throw IOUtils.closeQuietlySuppress(channel, e);
-        } catch (final ArithmeticException | IllegalArgumentException e) {
-            throw IOUtils.closeQuietlySuppress(channel, new ArchiveException(e));
+            this.channel = builder.getChannel(SeekableByteChannel.class);
+            try {
+                this.fileName = builder.getName();
+                this.maxEntryNameLength = builder.getMaxEntryNameLength();
+                this.maxMemoryLimitKiB = builder.getMemoryLimitKiB();
+                this.useDefaultNameForUnnamedEntries = builder.useDefaultNameForUnnamedEntries;
+                this.tryToRecoverBrokenArchives = builder.tryToRecoverBrokenArchives;
+                final byte[] password = builder.password;
+                this.password = password != null ? Arrays.copyOf(password, password.length) : null;
+                archive = readHeaders(this.password);
+            } catch (final ArithmeticException | IllegalArgumentException e) {
+                // Preserve the channel provider's exception types by translating only failures after opening the source.
+                throw new ArchiveException(e);
+            }
+        } catch (final IOException | RuntimeException | Error e) {
+            IOUtils.closeQuietlySuppress(this::closeResources, e);
+            throw e;
         }
     }
 
@@ -937,7 +958,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                 throw new ArchiveException("Multi input/output stream coders are not yet supported");
             }
             final SevenZMethod method = SevenZMethod.byId(coder.decompressionMethodId);
-            inputStreamStack = Coders.addDecoder(fileName, inputStreamStack, folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB);
+            inputStreamStack = Coders.addDecoder(fileName, inputStreamStack, folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB, keyCache);
             methods.addFirst(new SevenZMethodConfiguration(method, Coders.findByMethod(method).getOptionsFromCoder(coder, inputStreamStack)));
         }
         entry.setContentMethods(methods);
@@ -1085,16 +1106,22 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
      */
     @Override
     public void close() throws IOException {
-        if (channel != null) {
-            try {
-                channel.close();
-            } finally {
-                channel = null;
-                if (password != null) {
-                    Arrays.fill(password, (byte) 0);
-                }
-                password = null;
-            }
+        closeResources();
+    }
+
+    /**
+     * Closes the channel and clears owned key material, including when construction fails.
+     *
+     * @throws IOException if closing the channel fails.
+     */
+    private void closeResources() throws IOException {
+        try {
+            IOUtils.close(channel);
+        } finally {
+            channel = null;
+            ArrayFill.clear(password);
+            password = null;
+            keyCache.close();
         }
     }
 
@@ -1434,7 +1461,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                 throw new ArchiveException("Multi input/output stream coders are not yet supported");
             }
             inputStreamStack = Coders.addDecoder(fileName, inputStreamStack, // NOSONAR
-                    folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB);
+                    folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB, keyCache);
         }
         if (folder.hasCrc) {
             // @formatter:off
