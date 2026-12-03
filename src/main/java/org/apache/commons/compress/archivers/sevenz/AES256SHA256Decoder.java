@@ -74,9 +74,7 @@ final class AES256SHA256Decoder extends AbstractCoder {
 
         @Override
         public void close() throws IOException {
-            if (cipherInputStream != null) {
-                cipherInputStream.close();
-            }
+            IOUtils.close(cipherInputStream);
         }
 
         private CipherInputStream init() throws IOException {

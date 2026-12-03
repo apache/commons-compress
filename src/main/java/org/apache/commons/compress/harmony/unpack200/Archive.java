@@ -257,8 +257,7 @@ public class Archive {
             }
         } finally {
             if (closeStreams) {
-                IOUtils.closeQuietly(inputStream);
-                IOUtils.closeQuietly(outputStream);
+                IOUtils.closeQuietly(inputStream, outputStream);
             }
             IOUtils.closeQuietly(logFile);
         }
