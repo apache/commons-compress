@@ -125,6 +125,44 @@ class ZipFileTest extends AbstractArchiveFileTest<ZipArchiveEntry> {
         return bos.toByteArray();
     }
 
+    private static byte[] createZipWithMatchingRawNames(final String name, final int localFlags, final int centralFlags,
+            final ZipExtraField... centralExtraFields) throws IOException {
+        // One empty STORED entry, with independently specified header flags and central-directory-only extra fields.
+        final byte[] rawName = name.getBytes(UTF_8);
+        final byte[] centralExtraData = ExtraFieldUtils.mergeCentralDirectoryData(centralExtraFields);
+        final byte[] localHeader = new byte[30];
+        System.arraycopy(ZipArchiveOutputStream.LFH_SIG, 0, localHeader, 0, ZipConstants.WORD);
+        ZipShort.putShort(20, localHeader, 4); // Version needed to extract.
+        ZipShort.putShort(localFlags, localHeader, 6);
+        ZipLong.putLong(0x00210000, localHeader, 10); // January 1, 1980, in DOS format.
+        ZipShort.putShort(rawName.length, localHeader, 26);
+
+        final byte[] centralHeader = new byte[46];
+        System.arraycopy(ZipArchiveOutputStream.CFH_SIG, 0, centralHeader, 0, ZipConstants.WORD);
+        ZipShort.putShort(20, centralHeader, 4); // Version made by.
+        ZipShort.putShort(20, centralHeader, 6); // Version needed to extract.
+        ZipShort.putShort(centralFlags, centralHeader, 8);
+        ZipLong.putLong(0x00210000, centralHeader, 12);
+        ZipShort.putShort(rawName.length, centralHeader, 28);
+        ZipShort.putShort(centralExtraData.length, centralHeader, 30);
+
+        final byte[] endOfCentralDirectory = new byte[22];
+        System.arraycopy(ZipArchiveOutputStream.EOCD_SIG, 0, endOfCentralDirectory, 0, ZipConstants.WORD);
+        ZipShort.putShort(1, endOfCentralDirectory, 8); // Entries on this disk.
+        ZipShort.putShort(1, endOfCentralDirectory, 10); // Total entries.
+        ZipLong.putLong(centralHeader.length + rawName.length + centralExtraData.length, endOfCentralDirectory, 12);
+        ZipLong.putLong(localHeader.length + rawName.length, endOfCentralDirectory, 16);
+
+        final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        bos.write(localHeader);
+        bos.write(rawName);
+        bos.write(centralHeader);
+        bos.write(rawName);
+        bos.write(centralExtraData);
+        bos.write(endOfCentralDirectory);
+        return bos.toByteArray();
+    }
+
     private static byte[] createZipWithUnicodeExtraFields(final boolean divergentLocalFileHeaderName) throws IOException {
         final ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ZipArchiveOutputStream zos = new ZipArchiveOutputStream(bos)) {
@@ -1127,6 +1165,50 @@ class ZipFileTest extends AbstractArchiveFileTest<ZipArchiveEntry> {
             assertFalse(entry.isLocalFileHeaderNameDivergent());
             assertEquals("local.txt", entry.getName());
             assertEquals("r\u00e9sum\u00e9", entry.getComment());
+        }
+    }
+
+    @Test
+    void testRejectDivergentLocalFileHeaderNameAllowsDifferentEfsFlags() throws IOException {
+        final String name = "\u00e9.txt";
+        final int utf8Flag = 1 << 11;
+        final byte[] data = createZipWithMatchingRawNames(name, 0, utf8Flag);
+        try (ZipFile zipFile = ZipFile.builder().setByteArray(data).setCharset(StandardCharsets.ISO_8859_1)
+                .setRejectLocalFileHeaderNameDivergence(true).get();
+                ZipArchiveInputStream stream = ZipArchiveInputStream.builder().setByteArray(data).setCharset(StandardCharsets.ISO_8859_1).get()) {
+            final ZipArchiveEntry entry = zipFile.getEntries().nextElement();
+            final ZipArchiveEntry streamEntry = stream.getNextEntry();
+            assertNotNull(streamEntry);
+            assertArrayEquals(name.getBytes(UTF_8), entry.getRawName());
+            assertArrayEquals(entry.getRawName(), streamEntry.getRawName());
+            assertFalse(entry.isLocalFileHeaderNameDivergent());
+            assertTrue(entry.getGeneralPurposeBit().usesUTF8ForNames());
+            assertFalse(streamEntry.getGeneralPurposeBit().usesUTF8ForNames());
+            assertEquals(name, entry.getName());
+            assertEquals("\u00c3\u00a9.txt", streamEntry.getName());
+            assertEquals(ZipArchiveEntry.NameSource.NAME_WITH_EFS_FLAG, entry.getNameSource());
+            assertEquals(ZipArchiveEntry.NameSource.NAME, streamEntry.getNameSource());
+        }
+    }
+
+    @Test
+    void testRejectDivergentLocalFileHeaderNameAllowsUnicodePathOnlyInCentralDirectory() throws IOException {
+        final byte[] rawName = "avatar.png".getBytes(UTF_8);
+        final byte[] data = createZipWithMatchingRawNames("avatar.png", 0, 0, new UnicodePathExtraField("avatar.php", rawName));
+        try (ZipFile zipFile = ZipFile.builder().setByteArray(data).setRejectLocalFileHeaderNameDivergence(true).get();
+                ZipArchiveInputStream stream = ZipArchiveInputStream.builder().setByteArray(data).get()) {
+            final ZipArchiveEntry entry = zipFile.getEntries().nextElement();
+            final ZipArchiveEntry streamEntry = stream.getNextEntry();
+            assertNotNull(streamEntry);
+            assertArrayEquals(rawName, entry.getRawName());
+            assertArrayEquals(entry.getRawName(), streamEntry.getRawName());
+            assertFalse(entry.isLocalFileHeaderNameDivergent());
+            assertNotNull(entry.getExtraField(UnicodePathExtraField.UPATH_ID));
+            assertNull(streamEntry.getExtraField(UnicodePathExtraField.UPATH_ID));
+            assertEquals("avatar.php", entry.getName());
+            assertEquals("avatar.png", streamEntry.getName());
+            assertEquals(ZipArchiveEntry.NameSource.UNICODE_EXTRA_FIELD, entry.getNameSource());
+            assertEquals(ZipArchiveEntry.NameSource.NAME, streamEntry.getNameSource());
         }
     }
 
