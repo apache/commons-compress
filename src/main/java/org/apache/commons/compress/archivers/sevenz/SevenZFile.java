@@ -1958,10 +1958,8 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
      */
     private void reopenFolderInputStream(final int folderIndex, final SevenZArchiveEntry file) throws IOException {
         deferredBlockStreams.clear();
-        if (currentFolderInputStream != null) {
-            currentFolderInputStream.close();
-            currentFolderInputStream = null;
-        }
+        IOUtils.close(currentFolderInputStream);
+        currentFolderInputStream = null;
         final Folder folder = archive.folders[folderIndex];
         final int firstPackStreamIndex = archive.streamMap.folderFirstPackStreamIndex[folderIndex];
         final long folderOffset = SIGNATURE_HEADER_SIZE + archive.packPos + archive.streamMap.packStreamOffsets[firstPackStreamIndex];

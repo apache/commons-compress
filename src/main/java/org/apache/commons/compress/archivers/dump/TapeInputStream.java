@@ -72,8 +72,8 @@ final class TapeInputStream extends FilterInputStream {
      */
     @Override
     public void close() throws IOException {
-        if (in != null && in != System.in) {
-            in.close();
+        if (in != System.in) {
+            IOUtils.close(in);
         }
     }
 

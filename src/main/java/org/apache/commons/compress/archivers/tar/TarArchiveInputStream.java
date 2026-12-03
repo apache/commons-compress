@@ -414,17 +414,14 @@ public class TarArchiveInputStream extends ArchiveInputStream<TarArchiveEntry> {
     }
 
     /**
-     * Closes this stream. Calls the TarBuffer's close() method.
+     * Closes the current entry stream, if any, then the underlying input stream.
      *
-     * @throws IOException on error.
+     * @throws IOException if either stream cannot be closed.
      */
     @Override
     public void close() throws IOException {
-        // Close all the input streams in sparseInputStreams
-        if (currentInputStream != null) {
-            currentInputStream.close();
-            currentInputStream = null;
-        }
+        IOUtils.close(currentInputStream);
+        currentInputStream = null;
         in.close();
     }
 
