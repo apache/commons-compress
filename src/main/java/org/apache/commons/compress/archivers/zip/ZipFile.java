@@ -134,6 +134,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
         private static final Charset DEFAULT_CHARSET = StandardCharsets.UTF_8;
         private boolean useUnicodeExtraFields = true;
         private boolean ignoreLocalFileHeader;
+        private boolean rejectLocalFileHeaderNameDivergence;
         private long maxNumberOfDisks = 1;
         private String name;
         private IOFunction<InputStream, InputStream> zstdInputStreamFactory;
@@ -187,6 +188,33 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
 
         Builder setName(final String name) {
             this.name = name;
+            return this;
+        }
+
+        /**
+         * Sets whether to reject entries whose local file header and central directory contain different raw file name bytes. Defaults to {@code false}.
+         *
+         * <p>
+         * When enabled, a mismatch causes {@link #get()} to throw an {@link ArchiveException} while reading the local file headers. When disabled,
+         * mismatches are recorded via {@link ZipArchiveEntry#isLocalFileHeaderNameDivergent()} without changing file name or comment resolution.
+         * InfoZIP Unicode extra fields continue to be handled according to {@link #setUseUnicodeExtraFields(boolean)}.
+         * </p>
+         *
+         * <p>
+         * Only raw file name bytes are compared, not encoding flags or Unicode extra fields. Matching bytes do not guarantee that different ZIP readers
+         * resolve the same name.
+         * </p>
+         *
+         * <p>
+         * Has no effect if {@link #setIgnoreLocalFileHeader(boolean) ignoreLocalFileHeader} is set, because local file names are not read then.
+         * </p>
+         *
+         * @param rejectLocalFileHeaderNameDivergence whether to reject entries with different raw file name bytes in the two headers.
+         * @return {@code this} instance.
+         * @since 1.29.0
+         */
+        public Builder setRejectLocalFileHeaderNameDivergence(final boolean rejectLocalFileHeaderNameDivergence) {
+            this.rejectLocalFileHeaderNameDivergence = rejectLocalFileHeaderNameDivergence;
             return this;
         }
 
@@ -696,6 +724,11 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
     private final boolean useUnicodeExtraFields;
 
     /**
+     * Whether different raw file name bytes in an entry's local file header and central directory cause opening the archive to fail.
+     */
+    private final boolean rejectLocalFileHeaderNameDivergence;
+
+    /**
      * Whether the file is closed.
      */
     private volatile boolean closed = true;
@@ -748,6 +781,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
             this.encoding = builder.getCharset();
             this.zipEncoding = ZipEncodingHelper.getZipEncoding(encoding);
             this.useUnicodeExtraFields = builder.useUnicodeExtraFields;
+            this.rejectLocalFileHeaderNameDivergence = builder.rejectLocalFileHeaderNameDivergence;
             this.zstdInputStreamFactory = builder.zstdInputStreamFactory;
             this.maxEntryNameLength = builder.getMaxEntryNameLength();
             final Map<ZipArchiveEntry, NameAndComment> entriesWithoutUTF8Flag = populateFromCentralDirectory();
@@ -1579,7 +1613,17 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
             final int[] lens = setDataOffset(ze);
             final int fileNameLen = lens[0];
             final int extraFieldLen = lens[1];
-            skipBytes(fileNameLen);
+            final byte[] localFileName = org.apache.commons.compress.utils.IOUtils.readRange(archive, fileNameLen);
+            if (localFileName.length < fileNameLen) {
+                throw new EOFException();
+            }
+            // Record or reject raw name differences independently of Unicode name and comment resolution.
+            if (!Arrays.equals(localFileName, ze.getRawName())) {
+                ze.setLocalFileHeaderNameDivergent(true);
+                if (rejectLocalFileHeaderNameDivergence) {
+                    throw new ArchiveException("Local file header name for '%s' differs from central directory name", ze.getName());
+                }
+            }
             final byte[] localExtraData = org.apache.commons.compress.utils.IOUtils.readRange(archive, extraFieldLen);
             if (localExtraData.length < extraFieldLen) {
                 throw new EOFException();
