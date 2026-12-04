@@ -151,7 +151,7 @@ public class TarArchiveInputStream extends ArchiveInputStream<TarArchiveEntry> {
     /** True if stream is at EOF. */
     private boolean atEof;
 
-    /** How far into the entry the stream is at. */
+    /** Physical bytes read from the current entry, including an in-data sparse map but excluding synthesized holes. */
     private long entryOffset;
 
     /** The meta-data about the current entry. */
@@ -362,6 +362,10 @@ public class TarArchiveInputStream extends ArchiveInputStream<TarArchiveEntry> {
     private void buildSparseInputStreams() throws IOException {
         final List<InputStream> sparseInputStreams = new ArrayList<>();
         final List<TarArchiveStructSparse> sparseHeaders = currEntry.getOrderedSparseHeaders();
+        // PAX 1.X sparse maps are part of the stored size and have already been read through afterRead.
+        // Keep the entry's declared size intact for callers and record padding.
+        final long sparseDataSize = ArchiveException.requireNonNegative(currEntry.getSize() - entryOffset,
+                "Corrupted TAR archive. Sparse headers are larger than the entry size.");
         // Stream doesn't need to be closed at all as it doesn't use any resources
         final InputStream zeroInputStream = new TarArchiveSparseZeroInputStream(); // NOSONAR
         // logical offset into the extracted entry
@@ -382,11 +386,11 @@ public class TarArchiveInputStream extends ArchiveInputStream<TarArchiveEntry> {
             }
             // only store the input streams with non-zero size
             if (sparseHeader.getNumbytes() > 0) {
-                dataBytes += sparseHeader.getNumbytes();
+                dataBytes = ArchiveException.addExact(dataBytes, sparseHeader.getNumbytes());
                 // the non-hole blocks are read from the underlying stream, so their total size must not
-                // exceed the entry's stored size, otherwise reading this entry would consume bytes that
+                // exceed the entry's remaining stored size, otherwise reading this entry would consume bytes that
                 // belong to following entries
-                if (dataBytes > currEntry.getSize()) {
+                if (dataBytes > sparseDataSize) {
                     throw new ArchiveException("Corrupted TAR archive. Sparse blocks for '%s' are larger than the entry size.", currEntry.getName());
                 }
                 // @formatter:off
@@ -502,6 +506,7 @@ public class TarArchiveInputStream extends ArchiveInputStream<TarArchiveEntry> {
             // If there is a current entry, skip any unread data and padding
             if (currentInputStream != null) {
                 IOUtils.consume(currentInputStream); // Skip to end of current entry
+                skipSparseEntryData(); // Skip stored bytes not referenced by the sparse map
                 skipRecordPadding(); // Skip padding to align to the next record
             }
             // Read the next header record
@@ -761,6 +766,30 @@ public class TarArchiveInputStream extends ArchiveInputStream<TarArchiveEntry> {
             count(skipped);
             if (skipped != padding) {
                 throw new EOFException(String.format("Truncated TAR archive: Failed to skip record padding for entry '%s'", currEntry.getName()));
+            }
+        }
+    }
+
+    /**
+     * Skips any stored bytes left after consuming a sparse entry's fragments.
+     * <p>
+     * Sparse maps may reference fewer bytes than the entry's declared stored size. Such bytes still belong to the current entry and must be consumed before
+     * record padding and the next header. The physical byte count includes any PAX 1.X sparse map stored in the entry's data.
+     * </p>
+     *
+     * @throws IOException if the archive is truncated or another I/O error occurs.
+     */
+    private void skipSparseEntryData() throws IOException {
+        if (currEntry != null && currEntry.isSparse()) {
+            final long remaining = currEntry.getSize() - entryOffset;
+            if (remaining > 0) {
+                final long skipped = IOUtils.skip(in, remaining);
+                count(skipped);
+                entryOffset += skipped;
+                if (skipped != remaining) {
+                    throw new EOFException(String.format("Truncated TAR archive: Failed to skip %,d trailing sparse-entry bytes for entry '%s'",
+                            remaining, currEntry.getName()));
+                }
             }
         }
     }
