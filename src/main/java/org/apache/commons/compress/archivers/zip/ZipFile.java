@@ -1240,8 +1240,21 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
 
     /**
      * Gets a named entry or {@code null} if no entry by that name exists.
+     *
      * <p>
      * If multiple entries with the same name exist the first entry in the archive's central directory by that name is returned.
+     * </p>
+     *
+     * <p>
+     * ZIP archives may contain multiple entries with the same name. Extracting all entries with an overwrite policy may leave a later entry's contents in the
+     * output file, so an application that validates the entry returned by this method may extract different bytes. Use {@link #getEntries(String)} to detect
+     * duplicate entry names. Different names may also resolve to the same output file, so checking duplicate names alone does not detect all output-path
+     * collisions.
+     * </p>
+     *
+     * <p>
+     * Applications that validate entry contents should extract the validated entry instance using this {@link ZipFile} and prevent other entries from writing
+     * to the same output file.
      * </p>
      *
      * @param name name of the entry.
