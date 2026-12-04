@@ -810,6 +810,11 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
         return -1;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws ZipException if an unencrypted STORED entry without a data descriptor declares different compressed and uncompressed sizes.
+     */
     @Override
     public ZipArchiveEntry getNextEntry() throws IOException {
         return getNextZipEntry();
@@ -820,6 +825,7 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
      *
      * @return The next entry.
      * @throws IOException if an I/O error occurs.
+     * @throws ZipException if an unencrypted STORED entry without a data descriptor declares different compressed and uncompressed sizes.
      * @deprecated Use {@link #getNextEntry()}.
      */
     @Deprecated
@@ -909,6 +915,12 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
         current.entry.setDataOffset(getBytesRead());
         current.entry.setStreamContiguous(true);
         final ZipMethod m = ZipMethod.getMethodByCode(current.entry.getMethod());
+        // Unencrypted STORED entries must have equal sizes so reading and skipping agree on the next entry's position.
+        // Encrypted entries may include encryption overhead in the compressed size and must remain skippable.
+        if (m == ZipMethod.STORED && !current.hasDataDescriptor && !gpFlag.usesEncryption()
+                && current.entry.getCompressedSize() != current.entry.getSize()) {
+            throw new ZipException("Compressed and uncompressed size don't match for STORED entry " + ArchiveUtils.sanitize(current.entry.getName()));
+        }
         if (current.entry.getCompressedSize() != ArchiveEntry.SIZE_UNKNOWN) {
             if (ZipUtil.canHandleEntryData(current.entry) && m != ZipMethod.STORED && m != ZipMethod.DEFLATED) {
                 final InputStream bis = new BoundCountInputStream(in, current.entry.getCompressedSize());
@@ -1259,7 +1271,8 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
             }
             return lastStoredEntry.read(buffer, offset, length);
         }
-        final long csize = current.entry.getSize();
+        // Use the same bound as drainCurrentEntryData(). Sizes were checked when the header was read.
+        final long csize = current.entry.getCompressedSize();
         if (current.bytesRead >= csize) {
             return -1;
         }
