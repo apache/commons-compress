@@ -47,6 +47,18 @@ import org.apache.commons.io.output.NullOutputStream;
 /**
  * Provides a high level API for expanding archives.
  *
+ * <p>
+ * Entries are processed in the order supplied by the archive reader. When extracting to a directory, later file entries may overwrite files written by earlier
+ * entries that resolve to the same output file. Different entry names may also refer to the same output file after path normalization or because of file system
+ * naming rules, such as case insensitivity.
+ * </p>
+ *
+ * <p>
+ * Validating an entry obtained by name, for example with {@link ZipFile#getEntry(String)}, does not validate the complete extraction result. Applications that
+ * validate entry contents should validate and extract the same entry instances using the same archive reader, and check for colliding output paths across all
+ * extracted entries. Different archive readers may interpret entry names or entry order differently.
+ * </p>
+ *
  * @since 1.17
  */
 public class Expander {
