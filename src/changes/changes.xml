@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UT[TAR] Account for sparse maps and unre-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <!--
  Licensed to the Apache Software Foundation (ASF) under one
  or more contributor license agreements.  See the NOTICE file
@@ -229,6 +229,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">ExactMath now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory">[Compressors] Default CompressorStreamFactory constructors without an explicit memory limit to 1 GiB for Z, LZMA, XZ, and Pack200; explicit -1 retains unlimited operation.</action>
       <action type="fix" dev="ggregory">[7-Zip] Avoid integer overflow when converting kilobyte memory limits to kibibytes.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">Clarify that ArchiveEntry.resolveIn(Path) validates paths lexically and does not protect against symbolic or hard links.</action>
       <!-- ADD -->
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add MemoryLimitException.MemoryLimitException(long, long).</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add CompressException.CompressException(String, Object...).</action>
