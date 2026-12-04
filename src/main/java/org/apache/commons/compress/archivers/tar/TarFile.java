@@ -173,8 +173,6 @@ public class TarFile implements ArchiveFile<TarArchiveEntry> {
      */
     private final Map<String, String> globalPaxHeaders = new HashMap<>();
 
-    private final Map<String, List<InputStream>> sparseInputStreams = new HashMap<>();
-
     private final int maxEntryNameLength;
 
     private final long maxPaxHeaderSize;
@@ -347,15 +345,20 @@ public class TarFile implements ArchiveFile<TarArchiveEntry> {
     }
 
     /**
-     * Build the input streams consisting of all-zero input streams and non-zero input streams. When reading from the non-zero input streams, the data is
-     * actually read from the original input stream. The size of each input stream is introduced by the sparse headers.
+     * Builds fresh fragment streams for a sparse entry's logical content.
      *
-     * @implNote Some all-zero input streams and non-zero input streams have the size of 0. We DO NOT store the 0 size input streams because they are
-     *           meaningless.
+     * <p>
+     * Data fragments read from the archive channel, while holes supply zero bytes. Empty fragments are omitted. Each call creates independent stream
+     * positions using the supplied entry's sparse headers and data offset, allowing repeated reads and entries with duplicate names.
+     * </p>
+     *
+     * @param entry the sparse entry to read.
+     * @return the fragment streams in logical order.
+     * @throws IOException if the sparse headers are invalid.
      */
-    private void buildSparseInputStreams() throws IOException {
+    private List<InputStream> buildSparseInputStreams(final TarArchiveEntry entry) throws IOException {
         final List<InputStream> streams = new ArrayList<>();
-        final List<TarArchiveStructSparse> sparseHeaders = currEntry.getOrderedSparseHeaders();
+        final List<TarArchiveStructSparse> sparseHeaders = entry.getOrderedSparseHeaders();
         // Stream doesn't need to be closed at all as it doesn't use any resources
         final InputStream zeroInputStream = new TarArchiveSparseZeroInputStream(); // NOSONAR
         // logical offset into the extracted entry
@@ -376,10 +379,10 @@ public class TarFile implements ArchiveFile<TarArchiveEntry> {
                 dataBytes = ArchiveException.addExact(dataBytes, sparseHeader.getNumbytes());
                 // the non-hole blocks map onto real bytes of the archive, so their total size must not
                 // exceed the entry's stored size, otherwise this entry would reach into following entries
-                if (dataBytes > currEntry.getSize()) {
-                    throw new ArchiveException("Corrupted TAR archive. Sparse blocks for '%s' are larger than the entry size.", currEntry.getName());
+                if (dataBytes > entry.getSize()) {
+                    throw new ArchiveException("Corrupted TAR archive. Sparse blocks for '%s' are larger than the entry size.", entry.getName());
                 }
-                final long start = currEntry.getDataOffset() + sparseHeader.getOffset() - numberOfZeroBytesInSparseEntry;
+                final long start = entry.getDataOffset() + sparseHeader.getOffset() - numberOfZeroBytesInSparseEntry;
                 if (start + sparseHeader.getNumbytes() < start) {
                     // possible integer overflow
                     throw new ArchiveException("Unreadable TAR archive, sparse block offset or length too big");
@@ -388,7 +391,7 @@ public class TarFile implements ArchiveFile<TarArchiveEntry> {
             }
             offset = sparseHeader.getOffset() + sparseHeader.getNumbytes();
         }
-        sparseInputStreams.put(currEntry.getName(), streams);
+        return streams;
     }
 
     @Override
@@ -419,19 +422,22 @@ public class TarFile implements ArchiveFile<TarArchiveEntry> {
     }
 
     /**
-     * Gets the input stream for the provided Tar Archive Entry.
+     * Gets a new input stream for the provided TAR archive entry.
+     *
+     * <p>
+     * Each stream has its own position within the entry. The caller is responsible for closing the returned stream, which does not close this archive.
+     * </p>
      *
      * @param entry Entry to get the input stream from.
-     * @return Input stream of the provided entry.
+     * @return A new input stream positioned at the beginning of the provided entry.
      * @throws IOException Corrupted TAR archive. Can't read entry.
      */
     @Override
     public InputStream getInputStream(final TarArchiveEntry entry) throws IOException {
         try {
-            // Sparse entries are composed of multiple fragments: wrap them in a SequenceInputStream
+            // Sparse fragment streams must be created per call, using this entry's metadata rather than its non-unique name.
             if (entry.isSparse()) {
-                final List<InputStream> streams = sparseInputStreams.get(entry.getName());
-                return new SequenceInputStream(streams != null ? Collections.enumeration(streams) : Collections.emptyEnumeration());
+                return new SequenceInputStream(Collections.enumeration(buildSparseInputStreams(entry)));
             }
             // Regular entries are bounded: wrap in BoundedTarEntryInputStream to enforce size and detect premature EOF
             return new BoundedTarEntryInputStream(entry.getDataOffset(), entry.getSize(), archive);
@@ -505,9 +511,8 @@ public class TarFile implements ArchiveFile<TarArchiveEntry> {
                 currEntry.setSize(currEntry.getSize() - sparseHeadersSize);
                 currEntry.setDataOffset(currEntry.getDataOffset() + sparseHeadersSize);
             }
-            // sparse headers are all done reading, we need to build
-            // sparse input streams using these sparse headers
-            buildSparseInputStreams();
+            // Validate eagerly; getInputStream builds fresh fragment streams for each call.
+            buildSparseInputStreams(currEntry);
         }
         // Ensure directory names end with a slash
         if (currEntry.isDirectory() && !currEntry.getName().endsWith("/")) {
