@@ -265,9 +265,9 @@ public class Archiver {
                 return;
             }
         }
-        try (@SuppressWarnings("resource") // ArchiveOutputStream wraps newOutputStream result
-        ArchiveOutputStream<?> outputStream = ArchiveStreamFactory.DEFAULT.createArchiveOutputStream(format, Files.newOutputStream(target))) {
-            create(outputStream, directory, EMPTY_FileVisitOption);
+        try (OutputStream outputStream = Files.newOutputStream(target);
+                ArchiveOutputStream<?> archiveOutputStream = ArchiveStreamFactory.DEFAULT.createArchiveOutputStream(format, outputStream)) {
+            create(archiveOutputStream, directory, EMPTY_FileVisitOption);
         }
     }
 
