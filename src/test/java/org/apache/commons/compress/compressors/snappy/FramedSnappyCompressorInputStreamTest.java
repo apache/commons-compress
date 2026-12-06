@@ -19,7 +19,6 @@
 package org.apache.commons.compress.compressors.snappy;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,13 +31,20 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.Stream;
 
+import org.apache.commons.codec.digest.PureJavaCrc32C;
 import org.apache.commons.compress.AbstractTest;
 import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.compress.compressors.CompressorException;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+import org.apache.commons.compress.utils.ByteUtils;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public final class FramedSnappyCompressorInputStreamTest extends AbstractTest {
 
@@ -49,6 +55,37 @@ public final class FramedSnappyCompressorInputStreamTest extends AbstractTest {
         }
 
         return arr;
+    }
+
+    /**
+     * Supplies malformed chunks to place after valid non-data chunks.
+     */
+    private static Stream<Arguments> malformedChunks() {
+        return Stream.of(
+                Arguments.of(new byte[] { (byte) 0xfe, 1 }, "Premature end of data"),
+                Arguments.of(new byte[] { (byte) 0x80, 3, 0, 0, 0 }, "Premature end of stream"),
+                Arguments.of(new byte[] { (byte) 0xfe, 2, 0, 0, 0 }, "Premature end of stream"),
+                Arguments.of(new byte[] { (byte) 0xff, 6, 0, 0, 's' }, "Not a framed Snappy stream"),
+                Arguments.of(new byte[] { (byte) 0xff, 6, 0, 0, 'b', 'a', 'd', '!', '!', '!' }, "Not a framed Snappy stream"),
+                Arguments.of(new byte[] { 2, 0, 0, 0 }, "Unskippable chunk with type 2 (hex 2) detected."),
+                Arguments.of(new byte[] { 0x7f, 0, 0, 0 }, "Unskippable chunk with type 127 (hex 7f) detected."));
+    }
+
+    /**
+     * Writes repeated stream identifiers or padding/skippable chunks with empty or three-byte payloads.
+     */
+    private static void writeNonDataChunks(final ByteArrayOutputStream out, final int type, final int count, final boolean empty) {
+        final byte[] chunk;
+        if (type == 0xff) {
+            chunk = FramedSnappyCompressorInputStream.SZ_SIGNATURE;
+        } else if (empty) {
+            chunk = new byte[] { (byte) type, 0, 0, 0 };
+        } else {
+            chunk = new byte[] { (byte) type, 3, 0, 0, 0, 0, 0 };
+        }
+        for (int i = 0; i < count; i++) {
+            out.write(chunk, 0, chunk.length);
+        }
     }
 
     private long mask(final long x) {
@@ -80,6 +117,49 @@ public final class FramedSnappyCompressorInputStreamTest extends AbstractTest {
         assertEquals(Long.toHexString(x), Long.toHexString(FramedSnappyCompressorInputStream.unmask(mask(x))));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testChecksumVerifiedAfterNonDataChunks(final boolean compressed) throws IOException {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(FramedSnappyCompressorInputStream.SZ_SIGNATURE);
+        for (final int type : new int[] { 0x80, 0xfd, 0xfe, 0xff }) {
+            writeNonDataChunks(out, type, 1, false);
+        }
+        final int chunkStart = out.size();
+        writeDataChunk(out, new byte[] { 1, 2, 3 }, compressed);
+        final byte[] input = out.toByteArray();
+        input[chunkStart + 4] ^= 1; // Corrupt the checksum after the chunk header.
+        try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(new ByteArrayInputStream(input))) {
+            final CompressorException exception = assertThrows(CompressorException.class, () -> IOUtils.toByteArray(in));
+            assertEquals("Checksum verification failed", exception.getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testChecksumVerifiedBeforeNonDataChunks(final boolean compressed) throws IOException {
+        final byte[] data = { 1, 2, 3 };
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(FramedSnappyCompressorInputStream.SZ_SIGNATURE);
+        writeDataChunk(out, data, compressed);
+        final int chunkEnd = out.size();
+        for (final int type : new int[] { 0x80, 0xfd, 0xfe, 0xff }) {
+            writeNonDataChunks(out, type, 1, false);
+        }
+        writeDataChunk(out, new byte[] { 4, 5, 6 }, compressed);
+        final byte[] input = out.toByteArray();
+        input[FramedSnappyCompressorInputStream.SZ_SIGNATURE.length + 4] ^= 1;
+        final ByteArrayInputStream bytes = new ByteArrayInputStream(input);
+        try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(bytes)) {
+            final byte[] decoded = new byte[data.length];
+            assertEquals(data.length, in.read(decoded));
+            assertArrayEquals(data, decoded);
+            final CompressorException exception = assertThrows(CompressorException.class, () -> in.read());
+            assertEquals("Checksum verification failed", exception.getMessage());
+            assertEquals(input.length - chunkEnd, bytes.available(), "Checksum verification must precede consuming the next chunk.");
+        }
+    }
+
     @Test
     void testFinishWithNoWrite() throws IOException {
         final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -109,21 +189,46 @@ public final class FramedSnappyCompressorInputStreamTest extends AbstractTest {
         assertArrayEquals(Files.readAllBytes(outputSz), Files.readAllBytes(outputGz));
     }
 
-    @Test
-    void testManyPaddingChunksDoNotOverflowStack() {
-        final byte[] streamIdentifier = { (byte) 0xff, 6, 0, 0, 's', 'N', 'a', 'P', 'p', 'Y' };
-        final byte[] emptyPaddingChunk = { (byte) 0xfe, 0, 0, 0 };
+    @ParameterizedTest
+    @MethodSource("malformedChunks")
+    void testMalformedChunkAfterNonDataChunks(final byte[] chunk, final String message) throws IOException {
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
-        out.write(streamIdentifier, 0, streamIdentifier.length);
-        for (int i = 0; i < 200_000; i++) {
-            out.write(emptyPaddingChunk, 0, emptyPaddingChunk.length);
+        out.write(FramedSnappyCompressorInputStream.SZ_SIGNATURE);
+        for (final int type : new int[] { 0x80, 0xfd, 0xfe, 0xff }) {
+            writeNonDataChunks(out, type, 1, false);
         }
-        final byte[] input = out.toByteArray();
-        assertDoesNotThrow(() -> {
-            try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(new ByteArrayInputStream(input))) {
-                assertEquals(-1, in.read());
-            }
-        });
+        out.write(chunk);
+        try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+            final IOException exception = assertThrows(IOException.class, () -> in.read());
+            assertEquals(message, exception.getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0x80, 0xfd, 0xfe, 0xff })
+    void testManyNonDataChunksBetweenDataChunks(final int type) throws IOException {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(FramedSnappyCompressorInputStream.SZ_SIGNATURE);
+        writeDataChunk(out, new byte[] { 1, 2, 3 }, true);
+        writeNonDataChunks(out, type, 200_000, false);
+        writeDataChunk(out, new byte[] { 4, 5, 6 }, false);
+        writeNonDataChunks(out, type, 200_000, true);
+        writeDataChunk(out, new byte[] { 7, 8, 9 }, true);
+        try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+            assertEquals(1, in.read());
+            assertArrayEquals(new byte[] { 2, 3, 4, 5, 6, 7, 8, 9 }, IOUtils.toByteArray(in));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0x80, 0xfd, 0xfe, 0xff })
+    void testManyNonDataChunksDoNotOverflowStack(final int type) throws IOException {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(FramedSnappyCompressorInputStream.SZ_SIGNATURE);
+        writeNonDataChunks(out, type, 200_000, true);
+        try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+            assertEquals(-1, in.read());
+        }
     }
 
     @Test
@@ -253,6 +358,28 @@ public final class FramedSnappyCompressorInputStreamTest extends AbstractTest {
             decompressed = decompressedOutputStream.toByteArray();
         }
         assertArrayEquals(data, decompressed);
+    }
+
+    /**
+     * Writes a small compressed or uncompressed data chunk, including its masked CRC32C.
+     */
+    private void writeDataChunk(final ByteArrayOutputStream out, final byte[] data, final boolean compressed) throws IOException {
+        final byte[] payload;
+        if (compressed) {
+            final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            try (SnappyCompressorOutputStream compressor = new SnappyCompressorOutputStream(buffer, data.length)) {
+                compressor.write(data);
+            }
+            payload = buffer.toByteArray();
+        } else {
+            payload = data;
+        }
+        final PureJavaCrc32C checksum = new PureJavaCrc32C();
+        checksum.update(data, 0, data.length);
+        out.write(compressed ? 0 : 1);
+        ByteUtils.toLittleEndian(out, payload.length + 4L, 3);
+        ByteUtils.toLittleEndian(out, mask(checksum.getValue()), 4);
+        out.write(payload);
     }
 
 }
