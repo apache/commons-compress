@@ -43,6 +43,7 @@ import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -281,6 +282,41 @@ public final class FramedSnappyCompressorInputStreamTest extends AbstractTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({ "STANDARD, 1", "STANDARD, 20000", "IWORK_ARCHIVE, 1", "IWORK_ARCHIVE, 20000" })
+    void testRejectsWrappedLiteralLength(final FramedSnappyDialect dialect, final int blockCount) throws IOException {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (dialect.hasStreamIdentifier()) {
+            out.write(FramedSnappyCompressorInputStream.SZ_SIGNATURE);
+        }
+        writeChunkWithWrappedLiteralLengths(out, dialect, blockCount);
+        final ByteArrayInputStream bytes = new ByteArrayInputStream(out.toByteArray());
+        try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(bytes, dialect)) {
+            final CompressorException exception = assertThrows(CompressorException.class, () -> in.read(new byte[3], 1, 1));
+            assertEquals("Illegal literal length -1", exception.getMessage());
+            assertEquals((blockCount - 1) * 5 + 2, bytes.available(), "The first malformed literal must be rejected.");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testRejectsWrappedLiteralLengthAfterDataChunk(final boolean compressed) throws IOException {
+        final byte[] expected = { 1, 2, 3 };
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(FramedSnappyCompressorInputStream.SZ_SIGNATURE);
+        writeDataChunk(out, expected, compressed);
+        writeChunkWithWrappedLiteralLengths(out, FramedSnappyDialect.STANDARD, 1);
+        final ByteArrayInputStream bytes = new ByteArrayInputStream(out.toByteArray());
+        try (FramedSnappyCompressorInputStream in = new FramedSnappyCompressorInputStream(bytes)) {
+            final byte[] actual = new byte[expected.length];
+            assertEquals(actual.length, IOUtils.read(in, actual));
+            assertArrayEquals(expected, actual);
+            final CompressorException exception = assertThrows(CompressorException.class, () -> in.read());
+            assertEquals("Illegal literal length -1", exception.getMessage());
+            assertEquals(2, bytes.available(), "The malformed literal must be rejected before consuming the following block.");
+        }
+    }
+
     @Test
     void testRemainingChunkTypes() throws Exception {
         try (ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -358,6 +394,27 @@ public final class FramedSnappyCompressorInputStreamTest extends AbstractTest {
             decompressed = decompressedOutputStream.toByteArray();
         }
         assertArrayEquals(data, decompressed);
+    }
+
+    /**
+     * Writes a compressed chunk containing malformed literal lengths followed by a valid literal.
+     */
+    private void writeChunkWithWrappedLiteralLengths(final ByteArrayOutputStream out, final FramedSnappyDialect dialect, final int blockCount)
+            throws IOException {
+        final byte[] emptyLiteral = { (byte) 0xfc, (byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff };
+        out.write(0); // A compressed chunk.
+        ByteUtils.toLittleEndian(out, 3L + blockCount * emptyLiteral.length + (dialect.usesChecksumWithCompressedChunks() ? 4 : 0), 3);
+        if (dialect.usesChecksumWithCompressedChunks()) {
+            final PureJavaCrc32C checksum = new PureJavaCrc32C();
+            checksum.update('a');
+            ByteUtils.toLittleEndian(out, mask(checksum.getValue()), 4);
+        }
+        out.write(1); // The raw stream declares one output byte.
+        for (int i = 0; i < blockCount; i++) {
+            out.write(emptyLiteral);
+        }
+        out.write(0);
+        out.write('a'); // Valid data and checksum must not hide the preceding malformed literal.
     }
 
     /**
