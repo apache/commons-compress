@@ -1506,9 +1506,9 @@ public class TarArchiveEntry implements ArchiveEntry, TarConstants, EntryStreamO
         offset += NAMELEN;
         mode = parseOctalOrBinaryAsInt(header, offset, MODELEN, lenient);
         offset += MODELEN;
-        userId = parseOctalOrBinaryAsInt(header, offset, UIDLEN, lenient);
+        userId = parseOctalOrBinary(header, offset, UIDLEN, lenient);
         offset += UIDLEN;
-        groupId = parseOctalOrBinaryAsInt(header, offset, GIDLEN, lenient);
+        groupId = parseOctalOrBinary(header, offset, GIDLEN, lenient);
         offset += GIDLEN;
         setSize(TarUtils.parseOctalOrBinary(header, offset, SIZELEN));
         ArchiveException.requireNonNegative(size, "Broken archive, entry with negative size");
