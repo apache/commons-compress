@@ -166,6 +166,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[GZip] GzipParameters.setOperatingSystem(int) now throws CompressorException on illegal input.</action>
       <action type="fix" issue="COMPRESS-705" dev="ggregory" due-to="Mario Fredenhagen, Gary Gregory">[GZip] GZip IOException: Extra subfield length exceeds remaining bytes in extra field; use new option GzipCompressorInputStream.Builder.setIgnoreExtraField(boolean).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory, KALI 834X">[GZip] GzipCompressorInputStream now throws CompressorException instead of IllegalArgumetException/IllegalStateException.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[GZip] Bound file name and comment buffering to 65,535 bytes per field by default; configure longer fields with GzipCompressorInputStream.Builder.setMaxHeaderStringLength(int).</action>
       <!-- FIX snappy -->
       <action type="fix" dev="ggregory" due-to="Stanislav Fort, Gary Gregory">[Snappy] Fix for when a valid raw Snappy stream with uncompressed size > 2 GiB used to decompress and then fail at physical EOF with a “Premature end of stream” exception instead of completing cleanly.</action>
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Snappy] Avoid unbounded recursion on empty frames in framed snappy decoders (#803).</action>
@@ -266,8 +267,9 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add Pack200CompressorInputStream.builder() and Builder; deprecate constructors with strategy or properties parameters.</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add Pack200CompressorInputStream.Builder.setMemoryLimitKiB(int) and apply the CompressorStreamFactory memory limit to the Pack200 JAR cache.</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add AbstractCompressorBuilder to share memory-limit configuration across the Pack200, XZ, and LZMA input stream builders.</action>
-      <action type="add" dev="ggregory">Add AbstractCompressBuilder to share memory-limit configuration across archive and compressor builders.</action>
-      <action type="add" dev="ggregory">[Zip] Add optional rejection and detection of different raw local-header and central-directory file names while preserving default Unicode name and comment resolution.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Add AbstractCompressBuilder to share memory-limit configuration across archive and compressor builders.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">[Zip] Add optional rejection and detection of different raw local-header and central-directory file names while preserving default Unicode name and comment resolution.</action>
+      <action type="add" dev="ggregory" due-to="Claude Security, Gary Gregory">[Gzip] Add org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream.Builder.setMaxHeaderStringLength(int).</action>
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-parent from 85 to 107 #707, #752.</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-lang3 from 3.18.0 to 3.22.0.</action>
