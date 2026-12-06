@@ -253,7 +253,8 @@ public class FramedLZ4CompressorInputStream extends CompressorInputStream implem
             return -1;
         }
         int r = readOnce(b, off, len);
-        if (r == -1) {
+        // A block may produce no data. Only nextBlock() can verify the end of the frame stream.
+        while (r == -1 && !endReached) {
             nextBlock();
             if (!endReached) {
                 r = readOnce(b, off, len);
