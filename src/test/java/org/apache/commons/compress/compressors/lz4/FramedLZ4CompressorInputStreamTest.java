@@ -34,12 +34,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.apache.commons.compress.AbstractTest;
 import org.apache.commons.compress.compressors.CompressorException;
 import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public final class FramedLZ4CompressorInputStreamTest extends AbstractTest {
 
@@ -47,10 +54,58 @@ public final class FramedLZ4CompressorInputStreamTest extends AbstractTest {
         InputStream wrap(InputStream in) throws Exception;
     }
 
+    /**
+     * Concatenates an optional leading frame, empty frames, and a trailing frame.
+     *
+     * @param firstFrame      the leading frame, or an empty array to omit it.
+     * @param emptyFrameCount the number of empty frames.
+     * @param lastFrame       the trailing frame, which may be corrupt or truncated.
+     * @return the concatenated input.
+     * @throws IOException if writing fails.
+     */
+    private static byte[] concatenateWithEmptyFrames(final byte[] firstFrame, final int emptyFrameCount, final byte[] lastFrame) throws IOException {
+        final byte[] emptyFrame = createFrame(new byte[0]);
+        final ByteArrayOutputStream concatenated = new ByteArrayOutputStream();
+        concatenated.write(firstFrame);
+        for (int i = 0; i < emptyFrameCount; i++) {
+            concatenated.write(emptyFrame);
+        }
+        concatenated.write(lastFrame);
+        return concatenated.toByteArray();
+    }
+
+    /**
+     * Creates a frame with block and content checksums.
+     *
+     * @param content the uncompressed content.
+     * @return the encoded frame.
+     * @throws IOException if compression fails.
+     */
+    private static byte[] createFrame(final byte[] content) throws IOException {
+        final ByteArrayOutputStream frame = new ByteArrayOutputStream();
+        try (FramedLZ4CompressorOutputStream out = new FramedLZ4CompressorOutputStream(frame,
+                new FramedLZ4CompressorOutputStream.Parameters(FramedLZ4CompressorOutputStream.BlockSize.K64, true, true, false))) {
+            out.write(content);
+        }
+        return frame.toByteArray();
+    }
+
     private static byte[] duplicate(final byte[] from) {
         final byte[] to = Arrays.copyOf(from, 2 * from.length);
         System.arraycopy(from, 0, to, from.length, from.length);
         return to;
+    }
+
+    /**
+     * Supplies every nonempty truncated frame length, with and without a leading payload.
+     *
+     * @return the leading-payload flags and truncated lengths.
+     * @throws IOException if creating the frame fails.
+     */
+    private static Stream<Arguments> truncatedFrameLengths() throws IOException {
+        final byte[] frame = createFrame(new byte[] { 1, 2, 3 });
+        // Zero bytes would be a valid EOF. Every nonempty proper prefix is an incomplete frame.
+        return IntStream.range(1, frame.length).boxed().flatMap(length -> Stream.of(Arguments.of(false, length), Arguments.of(true, length)));
     }
 
     private void expectIOException(final String fileName) {
@@ -108,6 +163,28 @@ public final class FramedLZ4CompressorInputStreamTest extends AbstractTest {
                 assertEquals(-1, in.read());
             }
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
+    void testManyEmptyConcatenatedFramesFollowedByPayload(final boolean withLeadingPayload, final boolean singleByteReads) throws IOException {
+        final byte[] payload = new byte[1024];
+        Arrays.fill(payload, (byte) 'a');
+        final byte[] frame = createFrame(payload);
+        final byte[] input = concatenateWithEmptyFrames(withLeadingPayload ? frame : new byte[0], 200_000, frame);
+        final byte[] expected = withLeadingPayload ? duplicate(payload) : payload;
+        try (FramedLZ4CompressorInputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input), true)) {
+            if (singleByteReads) {
+                for (final byte value : expected) {
+                    assertEquals(value & 0xff, in.read());
+                }
+            } else {
+                assertArrayEquals(expected, IOUtils.toByteArray(in));
+            }
+            assertEquals(-1, in.read());
+            assertEquals(-1, in.read(new byte[1]));
+            assertEquals(input.length, in.getCompressedCount());
+        }
     }
 
     @Test
@@ -220,6 +297,32 @@ public final class FramedLZ4CompressorInputStreamTest extends AbstractTest {
     @Test
     void testReadDoubledBlaLz4WithoutExplicitDecompressConcatenated() throws Exception {
         readDoubledBlaLz4(FramedLZ4CompressorInputStream::new, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testReadsPayloadAfterEmptyCompressedBlocks(final boolean singleByteReads) throws IOException {
+        final byte[] input = { 4, 0x22, 0x4d, 0x18, // signature
+                0x60, // version 01, independent blocks, no checksums or content size
+                0x70, // block size 4MB
+                115, // header checksum
+                1, 0, 0, (byte) 0x80, 'a', // uncompressed block
+                1, 0, 0, 0, 0, // compressed block containing only a zero-literal token
+                1, 0, 0, 0, 0, // another empty compressed block
+                1, 0, 0, (byte) 0x80, 'b', // uncompressed block
+                0, 0, 0, 0, // end mark
+        };
+        try (FramedLZ4CompressorInputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input))) {
+            if (singleByteReads) {
+                assertEquals('a', in.read());
+                assertEquals('b', in.read());
+            } else {
+                assertArrayEquals(new byte[] { 'a', 'b' }, IOUtils.toByteArray(in));
+            }
+            assertEquals(-1, in.read());
+            assertEquals(-1, in.read(new byte[1]));
+            assertEquals(input.length, in.getCompressedCount());
+        }
     }
 
     @Test
@@ -349,6 +452,62 @@ public final class FramedLZ4CompressorInputStreamTest extends AbstractTest {
             }
         }, "expected exception");
         assertTrue(ex.getMessage().contains("version"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testRejectsFrameWithBadBlockChecksumAfterEmptyFrames(final boolean withLeadingPayload) throws IOException {
+        final byte[] frame = createFrame(new byte[] { 1, 2, 3 });
+        // The block checksum precedes the four-byte end mark and four-byte content checksum.
+        frame[frame.length - 9] ^= 1;
+        final byte[] input = concatenateWithEmptyFrames(withLeadingPayload ? createFrame(new byte[] { 1 }) : new byte[0], 2, frame);
+        final IOException ex = assertThrows(CompressorException.class, () -> {
+            try (InputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input), true)) {
+                IOUtils.toByteArray(in);
+            }
+        });
+        assertTrue(ex.getMessage().contains("block checksum mismatch"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testRejectsFrameWithBadContentChecksumAfterEmptyFrames(final boolean withLeadingPayload) throws IOException {
+        final byte[] frame = createFrame(new byte[] { 1, 2, 3 });
+        frame[frame.length - 1] ^= 1;
+        final byte[] input = concatenateWithEmptyFrames(withLeadingPayload ? createFrame(new byte[] { 1 }) : new byte[0], 2, frame);
+        final IOException ex = assertThrows(CompressorException.class, () -> {
+            try (InputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input), true)) {
+                IOUtils.toByteArray(in);
+            }
+        });
+        assertTrue(ex.getMessage().contains("content checksum mismatch"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testRejectsFrameWithBadHeaderChecksumAfterEmptyFrames(final boolean withLeadingPayload) throws IOException {
+        final byte[] frame = createFrame(new byte[] { 1, 2, 3 });
+        // The header checksum follows the signature, flags, and block descriptor.
+        frame[6] ^= 1;
+        final byte[] input = concatenateWithEmptyFrames(withLeadingPayload ? createFrame(new byte[] { 1 }) : new byte[0], 2, frame);
+        final IOException ex = assertThrows(CompressorException.class, () -> {
+            try (InputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input), true)) {
+                IOUtils.toByteArray(in);
+            }
+        });
+        assertTrue(ex.getMessage().contains("header checksum mismatch"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testRejectsGarbageAfterEmptyFrames(final boolean withLeadingPayload) throws IOException {
+        final byte[] input = concatenateWithEmptyFrames(withLeadingPayload ? createFrame(new byte[] { 1 }) : new byte[0], 2, new byte[] { 1, 2, 3, 4 });
+        final IOException ex = assertThrows(CompressorException.class, () -> {
+            try (InputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input), true)) {
+                IOUtils.toByteArray(in);
+            }
+        });
+        assertTrue(ex.getMessage().contains("followed by garbage"));
     }
 
     @Test
@@ -533,6 +692,41 @@ public final class FramedLZ4CompressorInputStreamTest extends AbstractTest {
             }
         }, "expected exception");
         assertTrue(ex.getMessage().contains("garbage"));
+    }
+
+    @ParameterizedTest(name = "withLeadingPayload={0}, truncatedLength={1}")
+    @MethodSource("truncatedFrameLengths")
+    void testRejectsTruncatedFrameAfterEmptyFrames(final boolean withLeadingPayload, final int length) throws IOException {
+        final byte[] frame = createFrame(new byte[] { 1, 2, 3 });
+        final byte[] firstFrame = withLeadingPayload ? createFrame(new byte[] { 1 }) : new byte[0];
+        final byte[] input = concatenateWithEmptyFrames(firstFrame, 2, Arrays.copyOf(frame, length));
+        assertThrows(IOException.class, () -> {
+            try (InputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input), true)) {
+                IOUtils.toByteArray(in);
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testRejectsTruncatedUncompressedBlock(final boolean singleByteReads) throws IOException {
+        final byte[] input = { 4, 0x22, 0x4d, 0x18, // signature
+                0x60, // version 01, independent blocks, no checksums or content size
+                0x70, // block size 4MB
+                115, // header checksum
+                1, 0, 0, (byte) 0x80, 'a', // uncompressed block
+                3, 0, 0, (byte) 0x80, // second uncompressed block, missing all three data bytes
+        };
+        try (InputStream in = new FramedLZ4CompressorInputStream(new ByteArrayInputStream(input))) {
+            assertEquals('a', in.read());
+            assertThrows(IOException.class, () -> {
+                if (singleByteReads) {
+                    in.read();
+                } else {
+                    in.read(new byte[3]);
+                }
+            });
+        }
     }
 
     @Test
