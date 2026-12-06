@@ -84,7 +84,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory, KALI 834X">[Dump] DumpArchiveEntry rejects out-of-range directory header count (#781).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[Dump] DumpArchiveInputStream now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[Dump] TapeArchiveInputStream now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
-      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Dump] Resolve pending directory entries incrementally without repeated global scans or retaining full ancestor paths.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Dump] Resolve pending directory entries incrementally without repeated global scans or retaining full ancestor paths (f018).</action>
       <!-- FIX zip -->
       <action type="fix" dev="ggregory" due-to="Dominik Stadler, Gary Gregory" issue="COMPRESS-598">[Zip] ZipArchiveInputStream.read(byte[], int, int) now throws an IOException instead of a NullPointerException.</action>
       <action type="fix" dev="ggregory" due-to="Tyler Nighswander, Gary Gregory">[Zip] ZipFile.createBoundedInputStream(long, long) now throws an ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
