@@ -144,6 +144,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Unpack200] Remove Error rethrow in pack200 ReferenceForm and NewClassRefForm (unpack200 package) (#805).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[Unpack200] Preserve known input bounds when unpacking files and buffering streams.</action>
       <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Avoid quadratic scanning when rewriting switch bytecode targets.</action>
+      <action type="fix" dev="ggregory">[Unpack200] Normalize delta band values in constant time per value, including run and population codecs.</action>
       <!-- FIX pack200 -->
       <action type="fix" dev="ggregory" due-to="Gary Gregory, Igor Morgenstern">[Pack200] org.apache.commons.compress.harmony.pack200 now throws Pack200Exception, IllegalArgumentException, IllegalStateException, instead of other runtime exceptions and Error.</action>
       <action type="fix" dev="ppkarwasz" due-to="Raeps">[Pack200] Extract duplicate code in org.apache.commons.compress.harmony.pack200.IntList.</action>

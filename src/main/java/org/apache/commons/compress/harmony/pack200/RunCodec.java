@@ -118,18 +118,9 @@ public class RunCodec extends Codec {
         return k;
     }
 
-    private int normalize(int value, final Codec codecUsed) throws Pack200Exception {
+    private int normalize(final int value, final Codec codecUsed) throws Pack200Exception {
         if (codecUsed instanceof BHSDCodec) {
-            final BHSDCodec bhsd = (BHSDCodec) codecUsed;
-            if (bhsd.isDelta()) {
-                final long cardinality = bhsd.cardinality();
-                while (value > bhsd.largest()) {
-                    value -= cardinality;
-                }
-                while (value < bhsd.smallest()) {
-                    value = Pack200Exception.addExact(value, cardinality);
-                }
-            }
+            return ((BHSDCodec) codecUsed).normalize(value);
         }
         return value;
     }
@@ -138,14 +129,8 @@ public class RunCodec extends Codec {
         if (codecUsed instanceof BHSDCodec) {
             final BHSDCodec bhsd = (BHSDCodec) codecUsed;
             if (bhsd.isDelta()) {
-                final long cardinality = bhsd.cardinality();
                 for (int i = 0; i < band.length; i++) {
-                    while (band[i] > bhsd.largest()) {
-                        band[i] -= cardinality;
-                    }
-                    while (band[i] < bhsd.smallest()) {
-                        band[i] = Pack200Exception.addExact(band[i], cardinality);
-                    }
+                    band[i] = bhsd.normalize(band[i]);
                 }
             }
         } else if (codecUsed instanceof PopulationCodec) {
@@ -158,13 +143,7 @@ public class RunCodec extends Codec {
                 if (theCodec instanceof BHSDCodec) {
                     final BHSDCodec bhsd = (BHSDCodec) theCodec;
                     if (bhsd.isDelta()) {
-                        final long cardinality = bhsd.cardinality();
-                        while (band[i] > bhsd.largest()) {
-                            band[i] -= cardinality;
-                        }
-                        while (band[i] < bhsd.smallest()) {
-                            band[i] = Pack200Exception.addExact(band[i], cardinality);
-                        }
+                        band[i] = bhsd.normalize(band[i]);
                     }
                 }
             }
