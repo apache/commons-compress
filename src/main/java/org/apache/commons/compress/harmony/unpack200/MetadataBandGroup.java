@@ -18,8 +18,10 @@
  */
 package org.apache.commons.compress.harmony.unpack200;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 
@@ -43,6 +45,22 @@ import org.apache.commons.compress.harmony.unpack200.bytecode.RuntimeVisibleorIn
  * @see <a href="https://docs.oracle.com/en/java/javase/13/docs/specs/pack-spec.html">Pack200: A Packed Class Deployment Format For Java Applications</a>
  */
 public class MetadataBandGroup {
+
+    /**
+     * A partially populated array or annotation, kept on the heap instead of the call stack.
+     */
+    private static final class PendingValues {
+        private final ElementValue[] values;
+        private final CPUTF8[] names;
+        private final Iterator<CPUTF8> namesIterator;
+        private int index;
+
+        private PendingValues(final ElementValue[] values, final CPUTF8[] names, final Iterator<CPUTF8> namesIterator) {
+            this.values = values;
+            this.names = names;
+            this.namesIterator = namesIterator;
+        }
+    }
 
     /** Size in bytes of an {@link ElementValue} instance: header, Object, int, int. */
     private static final int ELEMENT_VALUE_BYTES = 8 + 8 + Integer.BYTES + Integer.BYTES;
@@ -229,19 +247,16 @@ public class MetadataBandGroup {
     /**
      * Gets a new Annotation.
      *
-     * @param numPairs      Number of pairs, matches the lengths of {@code elementNames} and {@code elementValues} in the new Annotation.
      * @param type          Type.
+     * @param pairCount     Number of element name and value pairs in the new annotation.
      * @param namesIterator Iterates names to create pairs.
+     * @return The annotation with all nested values populated.
      * @throws Pack200Exception Thrown on a format error.
      */
     private Annotation getAnnotation(final CPUTF8 type, final int pairCount, final Iterator<CPUTF8> namesIterator) throws Pack200Exception {
+        final ElementValue[] elementValues = newElementValues(pairCount, 0);
         final CPUTF8[] elementNames = new CPUTF8[pairCount];
-        final ElementValue[] elementValues = new ElementValue[pairCount];
-        for (int j = 0; j < elementNames.length; j++) {
-            elementNames[j] = namesIterator.next();
-            final int t = T[T_index++];
-            elementValues[j] = new ElementValue(t, getNextValue(t));
-        }
+        readElementValues(elementValues, elementNames, namesIterator);
         return new Annotation(pairCount, type, elementNames, elementValues);
     }
 
@@ -263,45 +278,66 @@ public class MetadataBandGroup {
     public List<Attribute> getAttributes() throws Pack200Exception {
         // TODO: Optimize iterators!
         if (attributes == null) {
-            attributes = new ArrayList<>();
+            final List<Attribute> parsedAttributes = new ArrayList<>();
+            T_index = 0;
+            caseI_KI_Index = 0;
+            caseD_KD_Index = 0;
+            caseF_KF_Index = 0;
+            caseJ_KJ_Index = 0;
+            casec_RS_Index = 0;
+            caseet_RS_Index = 0;
+            caseec_RU_Index = 0;
+            cases_RU_Index = 0;
+            casearray_N_Index = 0;
+            nesttype_RS_Index = 0;
+            nestpair_N_Index = 0;
+            nestname_RU_Iterator = nestname_RU == null ? null : Arrays.asList(nestname_RU).iterator();
             if (name_RU != null) {
                 final Iterator<CPUTF8> name_RU_Iterator = Arrays.asList(name_RU).iterator();
-                if (!type.equals("AD")) {
-                    T_index = 0;
-                }
-                caseI_KI_Index = 0;
-                caseD_KD_Index = 0;
-                caseF_KF_Index = 0;
-                caseJ_KJ_Index = 0;
-                casec_RS_Index = 0;
-                caseet_RS_Index = 0;
-                caseec_RU_Index = 0;
-                cases_RU_Index = 0;
-                casearray_N_Index = 0;
-                nesttype_RS_Index = 0;
-                nestpair_N_Index = 0;
-                nestname_RU_Iterator = Arrays.asList(nestname_RU).iterator();
                 if (type.equals("RVA") || type.equals("RIA")) {
                     for (int i = 0; i < anno_N.length; i++) {
-                        attributes.add(getAttribute(anno_N[i], type_RS[i], pair_N[i], name_RU_Iterator));
+                        parsedAttributes.add(getAttribute(anno_N[i], type_RS[i], pair_N[i], name_RU_Iterator));
                     }
                 } else if (type.equals("RVPA") || type.equals("RIPA")) {
                     anno_N_Index = 0;
                     pair_N_Index = 0;
                     for (final int element : param_NB) {
-                        attributes.add(getParameterAttribute(element, name_RU_Iterator));
+                        parsedAttributes.add(getParameterAttribute(element, name_RU_Iterator));
                     }
                 }
             } else if (type.equals("AD")) {
-                for (final int element : T) {
-                    attributes.add(new AnnotationDefaultAttribute(new ElementValue(element, getNextValue(element))));
+                while (T_index < T.length) {
+                    final ElementValue[] value = newElementValues(1, 0);
+                    readElementValues(value, null, null);
+                    parsedAttributes.add(new AnnotationDefaultAttribute(value[0]));
                 }
             }
+            attributes = parsedAttributes;
         }
         return attributes;
     }
 
-    private Object getNextValue(final int t) throws Pack200Exception {
+    private Attribute getParameterAttribute(final int numParameters, final Iterator<CPUTF8> namesIterator) throws Pack200Exception {
+        final ParameterAnnotation[] parameterAnnotations = new ParameterAnnotation[numParameters];
+        for (int i = 0; i < numParameters; i++) {
+            final int numAnnotations = anno_N[anno_N_Index++];
+            final int[] pairCounts = pair_N[pair_N_Index++];
+            final Annotation[] annotations = new Annotation[numAnnotations];
+            for (int j = 0; j < annotations.length; j++) {
+                annotations[j] = getAnnotation(type_RS[anno_N_Index - 1][j], pairCounts[j], namesIterator);
+            }
+            parameterAnnotations[i] = new ParameterAnnotation(annotations);
+        }
+        return new RuntimeVisibleorInvisibleParameterAnnotationsAttribute(type.equals("RVPA") ? rvpaUTF8 : ripaUTF8, parameterAnnotations);
+    }
+
+    /**
+     * Gets the next scalar value from the band selected by its tag.
+     *
+     * @param t The element value tag.
+     * @return The scalar value, or null for an unknown tag.
+     */
+    private Object getScalarValue(final int t) {
         switch (t) {
         case 'B':
         case 'C':
@@ -324,35 +360,78 @@ public class MetadataBandGroup {
             return cpBands.cpNameAndTypeValue(enumString);
         case 's':
             return cases_RU[cases_RU_Index++];
-        case '[':
-            final int arraySize = casearray_N[casearray_N_Index++];
-            final ElementValue[] nestedArray = new ElementValue[Pack200Exception.checkObjectArray(arraySize, ELEMENT_VALUE_BYTES)];
-            for (int i = 0; i < arraySize; i++) {
-                final int nextT = T[T_index++];
-                nestedArray[i] = new ElementValue(nextT, getNextValue(nextT));
-            }
-            return nestedArray;
-        case '@':
-            final CPUTF8 type = nesttype_RS[nesttype_RS_Index++];
-            final int numPairs = nestpair_N[nestpair_N_Index++];
-
-            return getAnnotation(type, numPairs, nestname_RU_Iterator);
         }
         return null;
     }
 
-    private Attribute getParameterAttribute(final int numParameters, final Iterator<CPUTF8> namesIterator) throws Pack200Exception {
-        final ParameterAnnotation[] parameterAnnotations = new ParameterAnnotation[numParameters];
-        for (int i = 0; i < numParameters; i++) {
-            final int numAnnotations = anno_N[anno_N_Index++];
-            final int[] pairCounts = pair_N[pair_N_Index++];
-            final Annotation[] annotations = new Annotation[numAnnotations];
-            for (int j = 0; j < annotations.length; j++) {
-                annotations[j] = getAnnotation(type_RS[anno_N_Index - 1][j], pairCounts[j], namesIterator);
-            }
-            parameterAnnotations[i] = new ParameterAnnotation(annotations);
+    /**
+     * Allocates element values only if enough tags remain for them and all pending siblings.
+     *
+     * @param count Number of values.
+     * @param pendingCount Number of unpopulated values already allocated in enclosing containers.
+     * @return The unpopulated values.
+     * @throws Pack200Exception if the count is invalid or the allocation is too large.
+     */
+    private ElementValue[] newElementValues(final int count, final int pendingCount) throws Pack200Exception {
+        if (count < 0 || count > T.length - T_index - pendingCount) {
+            throw new Pack200Exception("Invalid annotation element value count: %,d", count);
         }
-        return new RuntimeVisibleorInvisibleParameterAnnotationsAttribute(type.equals("RVPA") ? rvpaUTF8 : ripaUTF8, parameterAnnotations);
+        return new ElementValue[Pack200Exception.checkObjectArray(count, ELEMENT_VALUE_BYTES)];
+    }
+
+    /**
+     * Populates element values in band order without recursive calls.
+     *
+     * <p>
+     * Each pending frame holds one array or annotation and its next child. This avoids a fixed nesting limit and uses auxiliary storage proportional to nesting
+     * depth, while preserving the interleaving of nested annotation names and values. All pending children must fit in the remaining tags, so malformed nested
+     * counts cannot cause allocations quadratic in the number of tags.
+     * </p>
+     *
+     * @param values The values to populate.
+     * @param names The annotation element names to populate, or null for an array.
+     * @param namesIterator The source of annotation element names, or null for an array.
+     * @throws Pack200Exception if the metadata is incomplete or an allocation is too large.
+     */
+    private void readElementValues(final ElementValue[] values, final CPUTF8[] names, final Iterator<CPUTF8> namesIterator) throws Pack200Exception {
+        final Deque<PendingValues> pending = new ArrayDeque<>();
+        pending.push(new PendingValues(values, names, namesIterator));
+        int pendingCount = values.length;
+        while (!pending.isEmpty()) {
+            final PendingValues current = pending.peek();
+            if (current.index == current.values.length) {
+                pending.pop();
+                continue;
+            }
+            if (T_index >= T.length) {
+                throw new Pack200Exception("Missing annotation element value tag");
+            }
+            final int index = current.index++;
+            pendingCount--;
+            if (current.names != null) {
+                if (current.namesIterator == null || !current.namesIterator.hasNext()) {
+                    throw new Pack200Exception("Missing annotation element name");
+                }
+                current.names[index] = current.namesIterator.next();
+            }
+            final int tag = T[T_index++];
+            if (tag == '[') {
+                final ElementValue[] children = newElementValues(casearray_N[casearray_N_Index++], pendingCount);
+                pendingCount += children.length;
+                current.values[index] = new ElementValue(tag, children);
+                pending.push(new PendingValues(children, null, null));
+            } else if (tag == '@') {
+                final CPUTF8 annotationType = nesttype_RS[nesttype_RS_Index++];
+                final int pairCount = nestpair_N[nestpair_N_Index++];
+                final ElementValue[] children = newElementValues(pairCount, pendingCount);
+                pendingCount += children.length;
+                final CPUTF8[] childNames = new CPUTF8[pairCount];
+                current.values[index] = new ElementValue(tag, new Annotation(pairCount, annotationType, childNames, children));
+                pending.push(new PendingValues(children, childNames, nestname_RU_Iterator));
+            } else {
+                current.values[index] = new ElementValue(tag, getScalarValue(tag));
+            }
+        }
     }
 
 }
