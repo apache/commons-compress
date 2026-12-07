@@ -25,10 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.stream.Stream;
 
+import org.apache.commons.io.input.BoundedInputStream;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -171,6 +173,53 @@ class RunCodecTest {
         final PopulationCodec population = new PopulationCodec(Codec.BYTE1, Codec.BYTE1, delta);
         assertThrows(Pack200Exception.class,
                 () -> new RunCodec(1, Codec.BYTE1, population).decodeInts(2, new ByteArrayInputStream(new byte[] { 0, 7, 7, 0, 1 })));
+    }
+
+    @Test
+    void testDecodeIntsWithExactInputBound() throws Exception {
+        final RunCodec codec = new RunCodec(1, Codec.BYTE1, new RunCodec(1, Codec.BYTE1, Codec.BYTE1));
+        try (BoundedInputStream in = BoundedInputStream.builder().setInputStream(new ByteArrayInputStream(new byte[] { 1, 2, 3 })).setMaxCount(3).get()) {
+            assertArrayEquals(new int[] { 1, 2, 3 }, codec.decodeInts(3, in));
+            assertEquals(3, codec.lastBandLength);
+            assertEquals(2, codec.getBCodec().lastBandLength);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { -1, 0, 1, 2 })
+    void testDecodeRejectsInvalidBandLength(final int length) throws Exception {
+        final RunCodec codec = new RunCodec(2, Codec.BYTE1, Codec.BYTE1);
+        assertThrows(Pack200Exception.class, () -> codec.decodeInts(length, new ByteArrayInputStream(new byte[] { 1, 2, 3 })));
+    }
+
+    @Test
+    void testDecodeRejectsInvalidNestedBandLength() throws Exception {
+        final RunCodec codec = new RunCodec(1, Codec.BYTE1, new RunCodec(2, Codec.BYTE1, Codec.BYTE1));
+        assertThrows(Pack200Exception.class, () -> codec.decodeInts(3, new ByteArrayInputStream(new byte[] { 1, 2, 3 })));
+    }
+
+    @Test
+    void testRunSubclassDecodingPreserved() throws Exception {
+        final RunCodec custom = new RunCodec(1, Codec.BYTE1, Codec.BYTE1) {
+            @Override
+            public int decode(final InputStream in, final long last) {
+                return 42;
+            }
+
+            @Override
+            public int[] decodeInts(final int n, final InputStream in) {
+                final int[] result = new int[n];
+                Arrays.fill(result, 42);
+                return result;
+            }
+        };
+        final RunCodec scalar = new RunCodec(1, Codec.BYTE1, custom);
+        final ByteArrayInputStream in = new ByteArrayInputStream(new byte[] { 7 });
+        assertEquals(7, scalar.decode(in));
+        assertEquals(42, scalar.decode(in));
+        assertEquals(42, scalar.decode(in));
+        final RunCodec bulk = new RunCodec(1, Codec.BYTE1, custom);
+        assertArrayEquals(new int[] { 7, 42, 42 }, bulk.decodeInts(3, new ByteArrayInputStream(new byte[] { 7 })));
     }
 
     @Test

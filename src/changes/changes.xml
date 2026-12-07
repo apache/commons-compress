@@ -151,6 +151,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="pkarwasz" due-to="Piotr P. Karwasz">[Pack200] Simplify `PackingUtils` by leveraging Commons IO.</action>
       <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Pack200] Avoid copying the complete in-memory cache when opening its input view.</action>
       <action type="fix" dev="ggregory">[Pack200] Default the in-memory generated JAR cache limit to 1 GiB; explicit negative limits retain unlimited caching and the temporary-file strategy is unaffected.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Pack200] Reject invalid codec nesting and parse and decode valid Run codec chains without unbounded recursion.</action>
       <!-- FIX cpio -->
       <action type="fix" dev="ggregory" due-to="Stan, Gary Gregory">[Cpio] CpioArchiveEntry now throws ArchiveException instead of Arithmetic exception.</action>
       <action type="fix" dev="ggregory" due-to="Stan, Gary Gregory">[Cpio] CpioArchiveInputStream.getNextEntry() now throws a MemoryLimitException instead of OutOfMemoryError when it can't process input greater than available memory.</action>
