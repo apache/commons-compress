@@ -220,11 +220,26 @@ public class ScatterZipOutputStream implements Closeable {
         if (!isClosed.compareAndSet(false, true)) {
             return;
         }
-        try {
-            IOUtils.close(zipEntryWriter);
-            backingStore.close();
-        } finally {
-            streamCompressor.close();
+        Throwable failure = null;
+        for (final Closeable resource : new Closeable[] { zipEntryWriter, backingStore, streamCompressor }) {
+            try {
+                IOUtils.close(resource);
+            } catch (final IOException | RuntimeException | Error e) {
+                if (failure == null) {
+                    failure = e;
+                } else if (failure != e) {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure instanceof IOException) {
+            throw (IOException) failure;
+        }
+        if (failure instanceof RuntimeException) {
+            throw (RuntimeException) failure;
+        }
+        if (failure instanceof Error) {
+            throw (Error) failure;
         }
     }
 
