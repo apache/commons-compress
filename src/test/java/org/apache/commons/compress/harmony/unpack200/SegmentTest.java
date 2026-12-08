@@ -34,12 +34,18 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.jar.JarInputStream;
 import java.util.jar.JarOutputStream;
+import java.util.stream.IntStream;
 
 import org.apache.commons.compress.AbstractTempDirTest;
 import org.apache.commons.compress.harmony.pack200.Codec;
+import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.input.BoundedInputStream;
 import org.apache.commons.io.output.NullOutputStream;
 import org.apache.commons.lang3.StringUtils;
@@ -47,6 +53,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Opcodes;
 
 /**
  * Tests for org.apache.commons.compress.harmony.unpack200.Segment.
@@ -182,6 +191,70 @@ class SegmentTest extends AbstractTempDirTest {
         assertTrue(tuple.isAnonymous());
         assertFalse(tuple.isMember());
         assertTrue(tuple.outerIsAnonymous());
+    }
+
+    /**
+     * Exercises global tuple lookup during class-band reading and verifies the emitted InnerClasses attribute.
+     *
+     * @throws Exception if encoding or unpacking fails.
+     */
+    @Test
+    void testUnpackManyLocalInnerClasses() throws Exception {
+        final int count = 1024;
+        final String[] classes = new String[count + 2];
+        classes[0] = "Host";
+        classes[1] = "java/lang/Object";
+        for (int i = 0; i < count; i++) {
+            classes[i + 2] = String.format(Locale.ROOT, "p/Outer$Inner%04d", i);
+        }
+        final ByteArrayOutputStream packed = new ByteArrayOutputStream();
+        packed.write(new byte[] { (byte) 0xca, (byte) 0xfe, (byte) 0xd0, 0x0d });
+        packed.write(Codec.UNSIGNED5.encode(new int[] { 7, 150, 16 })); // Version and file-count option.
+        packed.write(Codec.UNSIGNED5.encode(new int[] { 0, 0, 0, 0, 1 })); // Streaming size, next segment, time, and one file.
+        // The implicit empty UTF-8 string, class names, and no other constants.
+        packed.write(Codec.UNSIGNED5.encode(new int[] { classes.length + 1, 0, classes.length, 0, 0, 0, 0, 0 }));
+        packed.write(Codec.UNSIGNED5.encode(new int[] { count, 0, 52, 1 })); // IC count, default class version, and one class.
+        packed.write(Codec.DELTA5.encode(new int[classes.length - 1])); // No shared UTF-8 prefixes.
+        packed.write(Codec.UNSIGNED5.encode(IntStream.range(0, classes.length).map(i -> classes[i].length()).toArray()));
+        for (final String name : classes) {
+            packed.write(name.getBytes(StandardCharsets.US_ASCII)); // These ASCII characters are single-byte CHAR3 values.
+        }
+        packed.write(Codec.UDELTA5.encode(IntStream.rangeClosed(1, classes.length).toArray())); // cp_Class.
+        packed.write(Codec.UDELTA5.encode(IntStream.range(2, classes.length).toArray())); // ic_this_class.
+        packed.write(Codec.UNSIGNED5.encode(IntStream.generate(() -> 1).limit(count).toArray())); // ic_flags: public.
+        packed.write(Codec.DELTA5.encode(0)); // class_this: Host.
+        packed.write(Codec.DELTA5.encode(1)); // class_super: java/lang/Object.
+        packed.write(Codec.DELTA5.encode(0)); // No interfaces.
+        packed.write(Codec.DELTA5.encode(0)); // No fields.
+        packed.write(Codec.DELTA5.encode(0)); // No methods.
+        packed.write(Codec.UNSIGNED5.encode(1 | 1 << 23)); // Public class with an InnerClasses attribute.
+        packed.write(Codec.UNSIGNED5.encode(count)); // class_InnerClasses_N.
+        packed.write(Codec.UNSIGNED5.encode(IntStream.range(2, classes.length).toArray())); // class_InnerClasses_RC.
+        packed.write(Codec.UNSIGNED5.encode(new int[count])); // All entries inherit global flags and names.
+        packed.write(Codec.UNSIGNED5.encode(0)); // Empty file name denotes the class.
+        packed.write(Codec.UNSIGNED5.encode(0)); // No separate file bits.
+
+        final ByteArrayOutputStream jar = new ByteArrayOutputStream();
+        try (JarOutputStream out = new JarOutputStream(jar)) {
+            new Segment().unpack(new ByteArrayInputStream(packed.toByteArray()), out);
+        }
+        final List<String> innerClassNames = new ArrayList<>();
+        try (JarInputStream in = new JarInputStream(new ByteArrayInputStream(jar.toByteArray()))) {
+            assertEquals("Host.class", in.getNextJarEntry().getName());
+            new ClassReader(IOUtils.toByteArray(in)).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public void visitInnerClass(final String name, final String outerName, final String innerName, final int access) {
+                    assertEquals("p/Outer", outerName);
+                    assertEquals(name.substring(name.indexOf('$') + 1), innerName);
+                    assertEquals(Opcodes.ACC_PUBLIC, access);
+                    innerClassNames.add(name);
+                }
+            }, 0);
+        }
+        assertEquals(count, innerClassNames.size());
+        for (int i = 0; i < count; i++) {
+            assertEquals(classes[i + 2], innerClassNames.get(i));
+        }
     }
 
 }
