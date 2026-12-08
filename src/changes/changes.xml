@@ -148,6 +148,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Parse and write deeply nested annotation values without recursive calls or a fixed nesting limit, including annotation defaults.</action>
       <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Reconstruct inner-class outer names in linear time, avoiding repeated copying for names with many separators.</action>
       <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Index inner-class tuples once per class-band read to avoid repeated linear scans when resolving class attributes.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Cache custom attribute replication and union offsets to avoid repeatedly scanning preceding occurrences.</action>
       <!-- FIX pack200 -->
       <action type="fix" dev="ggregory" due-to="Gary Gregory, Igor Morgenstern">[Pack200] org.apache.commons.compress.harmony.pack200 now throws Pack200Exception, IllegalArgumentException, IllegalStateException, instead of other runtime exceptions and Error.</action>
       <action type="fix" dev="ppkarwasz" due-to="Raeps">[Pack200] Extract duplicate code in org.apache.commons.compress.harmony.pack200.IntList.</action>
