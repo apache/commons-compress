@@ -276,14 +276,7 @@ public final class BHSDCodec extends Codec {
     public int[] decodeInts(final int n, final InputStream in) throws IOException, Pack200Exception {
         final int[] band = super.decodeInts(n, in);
         if (isDelta()) {
-            for (int i = 0; i < band.length; i++) {
-                while (band[i] > largest) {
-                    band[i] -= cardinality;
-                }
-                while (band[i] < smallest) {
-                    band[i] = Pack200Exception.addExact(band[i], cardinality);
-                }
-            }
+            normalize(band);
         }
         return band;
     }
@@ -292,14 +285,7 @@ public final class BHSDCodec extends Codec {
     public int[] decodeInts(final int n, final InputStream in, final int firstValue) throws IOException, Pack200Exception {
         final int[] band = super.decodeInts(n, in, firstValue);
         if (isDelta()) {
-            for (int i = 0; i < band.length; i++) {
-                while (band[i] > largest) {
-                    band[i] -= cardinality;
-                }
-                while (band[i] < smallest) {
-                    band[i] = Pack200Exception.addExact(band[i], cardinality);
-                }
-            }
+            normalize(band);
         }
         return band;
     }
@@ -449,6 +435,44 @@ public final class BHSDCodec extends Codec {
      */
     public long largest() {
         return largest;
+    }
+
+    /**
+     * Normalizes a delta-accumulated value into this codec's range.
+     *
+     * <p>
+     * Adds or subtracts multiples of the cardinality in constant time. Values already in range and values of non-delta codecs are returned unchanged.
+     * </p>
+     *
+     * @param value the delta-accumulated value.
+     * @return the normalized value.
+     * @throws Pack200Exception if a value below the range requires a cardinality or an intermediate sum outside the {@code int} range.
+     * @since 1.29.0
+     */
+    public int normalize(final int value) throws Pack200Exception {
+        if (isDelta()) {
+            // A delta codec either covers every int or has the range [0, cardinality - 1].
+            if (value > largest) {
+                return (int) (value % cardinality);
+            }
+            if (value < smallest) {
+                // Keep the overflow checks of the first addition before replacing the remaining additions with a remainder.
+                return Math.floorMod(Pack200Exception.addExact(value, cardinality), (int) cardinality);
+            }
+        }
+        return value;
+    }
+
+    /**
+     * Normalizes the delta-accumulated values in a band.
+     *
+     * @param band the band to normalize in place.
+     * @throws Pack200Exception if a value cannot be normalized.
+     */
+    private void normalize(final int[] band) throws Pack200Exception {
+        for (int i = 0; i < band.length; i++) {
+            band[i] = normalize(band[i]);
+        }
     }
 
     /**

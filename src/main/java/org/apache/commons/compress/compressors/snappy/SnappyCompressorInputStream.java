@@ -101,9 +101,6 @@ public class SnappyCompressorInputStream extends AbstractLZ77CompressorInputStre
         switch (b & TAG_MASK) {
         case 0x00:
             length = readLiteralLength(b);
-            if (length < 0) {
-                throw new CompressorException("Illegal block with a negative literal size found");
-            }
             uncompressRemaining -= length;
             startLiteral(length);
             state = State.IN_LITERAL;
@@ -199,28 +196,35 @@ public class SnappyCompressorInputStream extends AbstractLZ77CompressorInputStre
         if (len == 0) {
             return 0;
         }
-        if (endReached) {
-            return -1;
-        }
-        switch (state) {
-        case NO_BLOCK:
-            fill();
-            return read(b, off, len);
-        case IN_LITERAL:
-            final int litLen = readLiteral(b, off, len);
-            if (!hasMoreDataInBlock()) {
-                state = State.NO_BLOCK;
+        // Advance between blocks without growing the call stack when no bytes have been produced.
+        while (!endReached) {
+            switch (state) {
+            case NO_BLOCK:
+                fill();
+                break;
+            case IN_LITERAL:
+                final int litLen = readLiteral(b, off, len);
+                if (!hasMoreDataInBlock()) {
+                    state = State.NO_BLOCK;
+                }
+                if (litLen > 0) {
+                    return litLen;
+                }
+                break;
+            case IN_BACK_REFERENCE:
+                final int backReferenceLen = readBackReference(b, off, len);
+                if (!hasMoreDataInBlock()) {
+                    state = State.NO_BLOCK;
+                }
+                if (backReferenceLen > 0) {
+                    return backReferenceLen;
+                }
+                break;
+            default:
+                throw new CompressorException("Unknown stream state %s", state);
             }
-            return litLen > 0 ? litLen : read(b, off, len);
-        case IN_BACK_REFERENCE:
-            final int backReferenceLen = readBackReference(b, off, len);
-            if (!hasMoreDataInBlock()) {
-                state = State.NO_BLOCK;
-            }
-            return backReferenceLen > 0 ? backReferenceLen : read(b, off, len);
-        default:
-            throw new CompressorException("Unknown stream state %s", state);
         }
+        return -1;
     }
 
     /*
@@ -249,6 +253,11 @@ public class SnappyCompressorInputStream extends AbstractLZ77CompressorInputStre
         default:
             length = b >> 2;
             break;
+        }
+        // The stored value is length - 1 and must increment to a positive int. In particular,
+        // 0xffffffff would wrap to zero, allowing a literal that produces no output.
+        if (length < 0 || length == Integer.MAX_VALUE) {
+            throw new CompressorException("Illegal literal length %s", length);
         }
         return length + 1;
     }

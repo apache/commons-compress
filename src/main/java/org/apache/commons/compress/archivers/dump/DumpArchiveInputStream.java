@@ -21,14 +21,15 @@ package org.apache.commons.compress.archivers.dump;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Queue;
 import java.util.Set;
-import java.util.Stack;
 
 import org.apache.commons.compress.MemoryLimitException;
 import org.apache.commons.compress.archivers.AbstractArchiveBuilder;
@@ -134,6 +135,16 @@ public class DumpArchiveInputStream extends ArchiveInputStream<DumpArchiveEntry>
     /** Map of ino -> (directory) entry when we're missing one or more elements in the path. */
     private final Map<Integer, DumpArchiveEntry> pending = new HashMap<>();
 
+    /**
+     * Number of direct children by parent ino, used to avoid unnecessary cycle checks for leaf nodes.
+     */
+    private final Map<Integer, Integer> childCounts = new HashMap<>();
+
+    /**
+     * Direct children with pending entries in their subtrees. Resolved or otherwise unneeded branches are not indexed here.
+     */
+    private final Map<Integer, Set<Integer>> pendingChildren = new HashMap<>();
+
     /** Queue of (directory) entries where we now have the full path. */
     private final Queue<DumpArchiveEntry> queue;
 
@@ -209,6 +220,45 @@ public class DumpArchiveInputStream extends ArchiveInputStream<DumpArchiveEntry>
     @Deprecated
     public DumpArchiveInputStream(final InputStream is, final String encoding) throws IOException {
         this(builder().setInputStream(is).setCharset(encoding));
+    }
+
+    /**
+     * Registers a pending entry once, replacing an earlier entry for the same inode if necessary.
+     *
+     * @param entry the entry whose path is incomplete.
+     */
+    private void addPendingEntry(final DumpArchiveEntry entry) {
+        pending.put(entry.getIno(), entry);
+        addPendingPath(entry.getIno());
+    }
+
+    /**
+     * Indexes a pending path up to its first missing ancestor or already indexed edge.
+     *
+     * <p>
+     * An existing indexed edge leads to an incomplete path: complete branches are removed during resolution. Reaching one therefore needs no further
+     * ancestor walk. This method is called only when registering an incomplete entry or changing a directory relationship, never while draining resolved
+     * entries.
+     * </p>
+     *
+     * @param startIno the inode whose pending subtree needs to be indexed.
+     * @return whether the path now reaches a self-parented root.
+     */
+    private boolean addPendingPath(final int startIno) {
+        for (int ino = startIno;;) {
+            final Dirent dirent = names.get(ino);
+            if (dirent == null) {
+                return false;
+            }
+            final int parentIno = dirent.getParentIno();
+            if (parentIno == ino) {
+                return true;
+            }
+            if (!pendingChildren.computeIfAbsent(parentIno, key -> new HashSet<>()).add(ino)) {
+                return false;
+            }
+            ino = parentIno;
+        }
     }
 
     private DumpArchiveEntry checkEntry(final DumpArchiveEntry entry) throws ArchiveException, MemoryLimitException {
@@ -348,42 +398,21 @@ public class DumpArchiveInputStream extends ArchiveInputStream<DumpArchiveEntry>
      *
      * @param entry The entry to query.
      * @return full path for specified archive entry, or null if there's a gap.
-     * @throws DumpArchiveException Infinite loop detected in directory entries.
      */
-    private String getPath(final DumpArchiveEntry entry) throws DumpArchiveException {
-        // build the stack of elements. It's possible that we're
-        // still missing an intermediate value and if so we
-        final Stack<String> elements = new Stack<>();
-        // INO entries are unsigned (uint32_t)
-        final Set<Integer> visited = new HashSet<>();
-        Dirent dirent = null;
-        for (int i = entry.getIno();; i = dirent.getParentIno()) {
-            if (!names.containsKey(i)) {
-                elements.clear();
-                break;
+    private String getPath(final DumpArchiveEntry entry) {
+        // putDirent() rejects cycles, so a path ends at a missing ancestor or a self-parented root.
+        final Deque<String> elements = new ArrayDeque<>();
+        for (Dirent dirent = names.get(entry.getIno());; dirent = names.get(dirent.getParentIno())) {
+            if (dirent == null) {
+                addPendingEntry(entry);
+                return null;
             }
-            if (visited.contains(i)) {
-                throw new DumpArchiveException("Duplicate node " + i);
-            }
-            dirent = names.get(i);
-            visited.add(i);
             elements.push(dirent.getName());
             if (dirent.getIno() == dirent.getParentIno()) {
                 break;
             }
         }
-        // if an element is missing defer the work and read next entry.
-        if (elements.isEmpty()) {
-            pending.put(entry.getIno(), entry);
-            return null;
-        }
-        // generate full path from stack of elements.
-        final StringBuilder sb = new StringBuilder(elements.pop());
-        while (!elements.isEmpty()) {
-            sb.append('/');
-            sb.append(elements.pop());
-        }
-        return sb.toString();
+        return String.join("/", elements);
     }
 
     /**
@@ -393,6 +422,54 @@ public class DumpArchiveInputStream extends ArchiveInputStream<DumpArchiveEntry>
      */
     public DumpArchiveSummary getSummary() {
         return summary;
+    }
+
+    /**
+     * Records a directory relationship and resolves entries whose parent chains become complete.
+     *
+     * <p>
+     * Only branches containing pending entries are indexed and retried. A changed relationship reconnects the affected branch without rescanning its
+     * descendants. Full paths are constructed only for entries being returned or queued.
+     * </p>
+     *
+     * @param dirent the directory relationship to record.
+     * @throws DumpArchiveException if the relationship introduces a cycle.
+     */
+    private void putDirent(final Dirent dirent) throws DumpArchiveException {
+        final int ino = dirent.getIno();
+        final int parentIno = dirent.getParentIno();
+        final Dirent previous = names.get(ino);
+        if (previous != null && previous.getParentIno() == parentIno) {
+            names.put(ino, dirent);
+            return;
+        }
+        // A new edge can close a cycle only if this inode already has children. Self-parented roots are supported by getPath().
+        if (ino != parentIno && childCounts.containsKey(ino)) {
+            for (int ancestor = parentIno;;) {
+                if (ancestor == ino) {
+                    throw new DumpArchiveException("Duplicate node " + ino);
+                }
+                final Dirent parent = names.get(ancestor);
+                if (parent == null || parent.getIno() == parent.getParentIno()) {
+                    break;
+                }
+                ancestor = parent.getParentIno();
+            }
+        }
+        final boolean hasPendingEntries = pending.containsKey(ino) || pendingChildren.containsKey(ino);
+        if (hasPendingEntries) {
+            removePendingPath(ino);
+        }
+        if (previous != null && previous.getParentIno() != ino) {
+            childCounts.compute(previous.getParentIno(), (key, count) -> count == 1 ? null : count - 1);
+        }
+        names.put(ino, dirent);
+        if (ino != parentIno) {
+            childCounts.merge(parentIno, 1, Integer::sum);
+        }
+        if (hasPendingEntries && addPendingPath(ino)) {
+            resolvePendingEntries(ino);
+        }
     }
 
     /**
@@ -509,7 +586,7 @@ public class DumpArchiveInputStream extends ArchiveInputStream<DumpArchiveEntry>
             }
 
             if (!names.containsKey(entry.getIno()) && DumpArchiveConstants.SEGMENT_TYPE.INODE == entry.getHeaderType()) {
-                pending.put(entry.getIno(), entry);
+                addPendingEntry(entry);
             }
 
             final int datalen = DumpArchiveConstants.TP_SIZE * entry.getHeaderCount();
@@ -542,26 +619,7 @@ public class DumpArchiveInputStream extends ArchiveInputStream<DumpArchiveEntry>
 
                 final Dirent d = new Dirent(ino, entry.getIno(), type, name);
 
-                /*
-                 * if ((type == 4) && names.containsKey(ino)) { System.out.println("we already have ino: " + names.get(ino)); }
-                 */
-
-                names.put(ino, d);
-
-                // check whether this allows us to fill anything in the pending list.
-                for (final Map.Entry<Integer, DumpArchiveEntry> mapEntry : pending.entrySet()) {
-                    final DumpArchiveEntry v = mapEntry.getValue();
-                    final String path = getPath(v);
-                    if (path != null) {
-                        v.setName(path);
-                        v.setSimpleName(names.get(mapEntry.getKey()).getName());
-                        queue.add(v);
-                    }
-                }
-
-                // remove anything that we found. (We can't do it earlier
-                // because of concurrent modification exceptions.)
-                queue.forEach(e -> pending.remove(e.getIno()));
+                putDirent(d);
             }
 
             final byte[] peekBytes = raw.peek();
@@ -573,6 +631,55 @@ public class DumpArchiveInputStream extends ArchiveInputStream<DumpArchiveEntry>
             entry = DumpArchiveEntry.parse(peekBytes);
             first = false;
             size -= DumpArchiveConstants.TP_SIZE;
+        }
+    }
+
+    /**
+     * Detaches an indexed branch, pruning ancestors that no longer lead to any pending entry.
+     *
+     * @param startIno the inode whose old parent connection is no longer needed.
+     */
+    private void removePendingPath(final int startIno) {
+        for (int ino = startIno;;) {
+            final Dirent dirent = names.get(ino);
+            if (dirent == null || dirent.getParentIno() == ino) {
+                return;
+            }
+            final int parentIno = dirent.getParentIno();
+            final Set<Integer> siblings = pendingChildren.get(parentIno);
+            siblings.remove(ino);
+            if (!siblings.isEmpty()) {
+                return;
+            }
+            pendingChildren.remove(parentIno);
+            if (pending.containsKey(parentIno)) {
+                return;
+            }
+            ino = parentIno;
+        }
+    }
+
+    /**
+     * Resolves pending entries in a subtree whose parent chain is complete, skipping branches without pending entries.
+     *
+     * @param ino the root of the newly resolved subtree.
+     */
+    private void resolvePendingEntries(final int ino) {
+        removePendingPath(ino);
+        final Deque<Integer> remaining = new ArrayDeque<>();
+        remaining.add(ino);
+        while (!remaining.isEmpty()) {
+            final int next = remaining.removeFirst();
+            final DumpArchiveEntry entry = pending.remove(next);
+            if (entry != null) {
+                entry.setName(getPath(entry));
+                entry.setSimpleName(names.get(next).getName());
+                queue.add(entry);
+            }
+            final Set<Integer> descendants = pendingChildren.remove(next);
+            if (descendants != null) {
+                remaining.addAll(descendants);
+            }
         }
     }
 }

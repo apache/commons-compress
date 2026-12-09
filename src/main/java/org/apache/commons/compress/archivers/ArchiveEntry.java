@@ -67,9 +67,15 @@ public interface ArchiveEntry {
     /**
      * Resolves this entry in the given parent Path.
      *
+     * <p>
+     * This method performs a lexical check only. It does not access the file system or validate archive link targets. Symbolic links in parent directories or
+     * at the output path, and hard links, can cause extraction to affect files outside the intended directory. Callers are responsible for ensuring safe
+     * extraction, including accounting for links already present in the destination.
+     * </p>
+     *
      * @param parentPath The {@link Path#resolve(Path)} receiver.
      * @return A resolved and normalized Path.
-     * @throws IOException if this method detects a Zip slip.
+     * @throws IOException if the resolved and normalized path does not start with {@code parentPath}.
      * @since 1.26.0
      */
     default Path resolveIn(final Path parentPath) throws IOException {

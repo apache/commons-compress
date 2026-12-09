@@ -27,6 +27,7 @@ import org.apache.commons.compress.compressors.CompressorException;
 import org.apache.commons.compress.compressors.CompressorInputStream;
 import org.apache.commons.compress.utils.BitInputStream;
 import org.apache.commons.compress.utils.InputStreamStatistics;
+import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.input.CloseShieldInputStream;
 
 /**
@@ -156,14 +157,12 @@ class LhStaticHuffmanCompressorInputStream extends CompressorInputStream impleme
 
     @Override
     public void close() throws IOException {
-        if (this.bin != null) {
-            try {
-                this.bin.close();
-            } finally {
-                this.bin = null;
-                this.buffer = null;
-                this.blockSize = -1;
-            }
+        try {
+            IOUtils.close(this.bin);
+        } finally {
+            this.bin = null;
+            this.buffer = null;
+            this.blockSize = -1;
         }
     }
 

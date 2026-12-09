@@ -28,6 +28,11 @@ import org.apache.commons.compress.compressors.lzw.LZWInputStream;
 /**
  * Input stream that decompresses .Z files.
  *
+ * <p>
+ * Supports maximum code widths from 9 to 16 bits. Unsupported widths are rejected before allocating the decoding tables, independently of the configured
+ * memory limit. The tables require at most 384 KiB, excluding array and object overhead.
+ * </p>
+ *
  * @NotThreadSafe
  * @since 1.7
  */
@@ -36,6 +41,12 @@ public class ZCompressorInputStream extends LZWInputStream {
     private static final int MAGIC_1 = 0x1f;
     private static final int MAGIC_2 = 0x9d;
     private static final int BLOCK_MODE_MASK = 0x80;
+
+    /**
+     * Maximum supported .Z code size in bits.
+     */
+    private static final int MAX_CODE_SIZE = 16;
+
     private static final int MAX_CODE_SIZE_MASK = 0x1f;
 
     /**
@@ -68,7 +79,7 @@ public class ZCompressorInputStream extends LZWInputStream {
      * Constructs a new instance.
      *
      * @param inputStream The underlying input stream.
-     * @param memoryLimitInKiB maximum allowed estimated memory usage in kibibytes.
+     * @param memoryLimitInKiB maximum allowed estimated table memory usage in kibibytes; a negative value means no configured limit.
      * @throws IOException if an I/O error occurs.
      */
     public ZCompressorInputStream(final InputStream inputStream, final int memoryLimitInKiB) throws IOException {
@@ -81,6 +92,9 @@ public class ZCompressorInputStream extends LZWInputStream {
         }
         blockMode = (thirdByte & BLOCK_MODE_MASK) != 0;
         maxCodeSize = thirdByte & MAX_CODE_SIZE_MASK;
+        if (maxCodeSize < DEFAULT_CODE_SIZE || maxCodeSize > MAX_CODE_SIZE) {
+            throw new CompressorException("Unsupported .Z maximum code size %d; expected 9 to 16", maxCodeSize);
+        }
         if (blockMode) {
             setClearCode(DEFAULT_CODE_SIZE);
         }

@@ -224,10 +224,13 @@ final class Coders {
     };
 
     static InputStream addDecoder(final String archiveName, final InputStream is, final long uncompressedLength, final Coder coder, final byte[] password,
-            final int maxMemoryLimitKiB) throws IOException {
+            final int maxMemoryLimitKiB, final AES256SHA256KeyCache keyCache) throws IOException {
         final AbstractCoder cb = findByMethod(SevenZMethod.byId(coder.decompressionMethodId));
         if (cb == null) {
             throw new ArchiveException("Unsupported compression method %s used in '%s'", Arrays.toString(coder.decompressionMethodId), archiveName);
+        }
+        if (cb instanceof AES256SHA256Decoder) {
+            return ((AES256SHA256Decoder) cb).decode(archiveName, is, coder, password, keyCache);
         }
         return cb.decode(archiveName, is, uncompressedLength, coder, password, maxMemoryLimitKiB);
     }

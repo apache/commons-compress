@@ -107,6 +107,19 @@ public class CompressorStreamFactory implements CompressorStreamProvider {
     public static final String BZIP2 = "bzip2";
 
     /**
+     * Default memory limit of 1 GiB, expressed in kibibytes (KiB).
+     *
+     * <p>
+     * Since 1.29.0, factory constructors without an explicit limit and the LZMA, XZ, and Pack200 input stream builders use this limit. It covers estimated
+     * decoder memory for Z, LZMA, and XZ, and generated JAR bytes cached in memory for Pack200. It is not a total JVM memory budget and cannot prevent every
+     * {@link OutOfMemoryError}. Use an explicit limit suited to the application, or {@code -1} for no configured limit.
+     * </p>
+     *
+     * @since 1.29.0
+     */
+    public static final int DEFAULT_MEMORY_LIMIT_KIB = 1024 * 1024;
+
+    /**
      * Constant (value {@value}) used to identify the GZIP compression algorithm.
      *
      * @since 1.1
@@ -503,22 +516,22 @@ public class CompressorStreamFactory implements CompressorStreamProvider {
     private final int memoryLimitInKb;
 
     /**
-     * Constructs an instance with the decompress Concatenated option set to false.
+     * Constructs an instance with the decompress Concatenated option set to false and the memory limit set to {@link #DEFAULT_MEMORY_LIMIT_KIB}.
      */
     public CompressorStreamFactory() {
         this.decompressUntilEof = null;
-        this.memoryLimitInKb = -1;
+        this.memoryLimitInKb = DEFAULT_MEMORY_LIMIT_KIB;
     }
 
     /**
-     * Constructs an instance with the provided decompress Concatenated option.
+     * Constructs an instance with the provided decompress Concatenated option and the memory limit set to {@link #DEFAULT_MEMORY_LIMIT_KIB}.
      *
      * @param decompressUntilEOF if true, decompress until the end of the input; if false, stop after the first stream and leave the input position to point to
      *                           the next byte after the stream. This setting applies to the gzip, bzip2 and XZ formats only.
      * @since 1.10
      */
     public CompressorStreamFactory(final boolean decompressUntilEOF) {
-        this(decompressUntilEOF, -1);
+        this(decompressUntilEOF, DEFAULT_MEMORY_LIMIT_KIB);
     }
 
     /**
@@ -527,7 +540,9 @@ public class CompressorStreamFactory implements CompressorStreamProvider {
      * @param decompressUntilEOF if true, decompress until the end of the input; if false, stop after the first stream and leave the input position to point to
      *                           the next byte after the stream. This setting applies to the gzip, bzip2 and XZ formats only.
      * @param memoryLimitInKb    Some streams require allocation of potentially significant byte arrays/tables, and they can offer checks to prevent OOMs on
-     *                           corrupt files. Set the maximum allowed memory allocation in KBs.
+     *                           corrupt files. Sets the maximum allowed estimated memory usage in KiB for Z, LZMA, and XZ. Use {@code -1} for no configured
+     *                           limit. For Pack200, this limits only the generated JAR bytes cached in memory, excluding unpacker working memory, unused
+     *                           buffer capacity, and temporary allocations. A negative value leaves the Pack200 cache unlimited.
      *
      * @since 1.14
      */
@@ -633,7 +648,7 @@ public class CompressorStreamFactory implements CompressorStreamProvider {
                 return LZMACompressorInputStream.builder().setInputStream(in).setMemoryLimitKiB(memoryLimitInKb).get();
             }
             if (PACK200.equalsIgnoreCase(name)) {
-                return new Pack200CompressorInputStream(in);
+                return Pack200CompressorInputStream.builder().setInputStream(in).setMemoryLimitKiB(memoryLimitInKb).get();
             }
             if (SNAPPY_RAW.equalsIgnoreCase(name)) {
                 return new SnappyCompressorInputStream(in);

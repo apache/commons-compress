@@ -171,9 +171,12 @@ public class Pack200UnpackerAdapter extends Pack200Adapter implements Unpacker {
         if (out == null) {
             throw new IllegalArgumentException("Must specify output stream.");
         }
-        final long size = file.length();
+        // Files.size() throws on I/O errors instead of returning zero, which would become an empty input bound.
+        final long size = Files.size(file.toPath());
         final int bufferSize = size > 0 && size < DEFAULT_BUFFER_SIZE ? (int) size : DEFAULT_BUFFER_SIZE;
-        try (InputStream in = new BufferedInputStream(Files.newInputStream(file.toPath()), bufferSize)) {
+        try (InputStream in = BoundedInputStream.builder()
+                .setInputStream(new BufferedInputStream(Files.newInputStream(file.toPath()), bufferSize))
+                .setMaxCount(size).get()) {
             unpack(in, out);
         }
     }

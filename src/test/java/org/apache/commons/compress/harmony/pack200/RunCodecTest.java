@@ -18,18 +18,25 @@
  */
 package org.apache.commons.compress.harmony.pack200;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.stream.Stream;
 
+import org.apache.commons.io.input.BoundedInputStream;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Test for RunCodec
@@ -58,6 +65,27 @@ class RunCodecTest {
         assertEquals(0, bais.available());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testDecodeDeltaRunBoundary(final boolean bulk) throws Exception {
+        final RunCodec codec = new RunCodec(3, new BHSDCodec(1, 256, 0, 1), new BHSDCodec(2, 1, 1, 1));
+        final byte[] encoded = { (byte) 128, (byte) 128, (byte) 128, 1, 1, 1, 1 };
+        final int[] expected = { 128, 0, 128, 510, 509, 508, 507 };
+        final ByteArrayInputStream in = new ByteArrayInputStream(encoded);
+        final int[] actual;
+        if (bulk) {
+            actual = codec.decodeInts(expected.length, in);
+            assertEquals(encoded.length, codec.lastBandLength);
+        } else {
+            actual = new int[expected.length];
+            for (int i = 0; i < actual.length; i++) {
+                actual[i] = codec.decode(in);
+            }
+        }
+        assertArrayEquals(expected, actual);
+        assertEquals(0, in.available());
+    }
+
     @Test
     void testDecodeInts() throws Exception {
         final int[] band = { 1, -2, -3, 1000, 55, 5, 10, 20 };
@@ -74,6 +102,124 @@ class RunCodecTest {
         for (int i = 0; i < band.length; i++) {
             assertEquals(band[i], bandDecoded[i]);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void testDecodeLargeDeltaRuns(final boolean bulk) {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            final int count = 1_000_000;
+            final byte[] encoded = new byte[count];
+            Arrays.fill(encoded, 0, count / 2, (byte) 128);
+            Arrays.fill(encoded, count / 2, count, (byte) 255);
+            final int[] expected = new int[count];
+            for (int i = 0; i < count; i++) {
+                expected[i] = (i + 1) % 2 * 128;
+            }
+            final RunCodec codec = new RunCodec(count / 2, new BHSDCodec(1, 256, 0, 1), new BHSDCodec(1, 256, 1, 1));
+            final ByteArrayInputStream in = new ByteArrayInputStream(encoded);
+            final int[] actual;
+            if (bulk) {
+                actual = codec.decodeInts(count, in);
+            } else {
+                actual = new int[count];
+                for (int i = 0; i < count; i++) {
+                    actual[i] = codec.decode(in);
+                }
+            }
+            assertArrayEquals(expected, actual);
+            assertEquals(0, in.available());
+        });
+    }
+
+    @Test
+    void testDecodeLargePopulationDeltaBand() {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            final int count = 1_000_000;
+            // One BYTE1 value, one favorite and its sentinel, all-unfavored tokens, then the raw delta values.
+            final byte[] encoded = new byte[2 * count + 3];
+            encoded[1] = 7;
+            encoded[2] = 7;
+            Arrays.fill(encoded, count + 3, encoded.length, (byte) 128);
+            final int[] expected = new int[count + 1];
+            for (int i = 1; i < expected.length; i++) {
+                expected[i] = i % 2 * 128;
+            }
+            final PopulationCodec population = new PopulationCodec(Codec.BYTE1, Codec.BYTE1, new BHSDCodec(1, 256, 0, 1));
+            final RunCodec codec = new RunCodec(1, Codec.BYTE1, population);
+            final ByteArrayInputStream in = new ByteArrayInputStream(encoded);
+            assertArrayEquals(expected, codec.decodeInts(expected.length, in));
+            assertEquals(0, in.available());
+        });
+    }
+
+    @Test
+    void testDecodePopulationDeltaBand() throws Exception {
+        final PopulationCodec population = new PopulationCodec(new BHSDCodec(1, 256, 0, 1), Codec.BYTE1, new BHSDCodec(2, 1, 1, 1));
+        final RunCodec codec = new RunCodec(1, Codec.BYTE1, population);
+        // Favorites accumulate to 200 and 300; unfavored values accumulate to -1, -2, and -3.
+        final byte[] encoded = { 42, (byte) 200, 100, 0, 1, 2, 0, 0, 2, 1, 0, 1, 1, 1 };
+        final int[] expected = { 42, 200, 44, 510, 509, 44, 200, 508 };
+        final ByteArrayInputStream in = new ByteArrayInputStream(encoded);
+        assertArrayEquals(expected, codec.decodeInts(expected.length, in));
+        assertEquals(0, in.available());
+    }
+
+    @Test
+    void testDecodePreservesOverflowChecks() throws Exception {
+        final BHSDCodec delta = new BHSDCodec(4, 204, 1, 1);
+        assertThrows(Pack200Exception.class, () -> new RunCodec(1, delta, Codec.BYTE1).decode(new ByteArrayInputStream(new byte[] { 1 })));
+        assertThrows(Pack200Exception.class, () -> new RunCodec(1, delta, Codec.BYTE1).decodeInts(2, new ByteArrayInputStream(new byte[] { 1, 0 })));
+        final PopulationCodec population = new PopulationCodec(Codec.BYTE1, Codec.BYTE1, delta);
+        assertThrows(Pack200Exception.class,
+                () -> new RunCodec(1, Codec.BYTE1, population).decodeInts(2, new ByteArrayInputStream(new byte[] { 0, 7, 7, 0, 1 })));
+    }
+
+    @Test
+    void testDecodeIntsWithExactInputBound() throws Exception {
+        final RunCodec codec = new RunCodec(1, Codec.BYTE1, new RunCodec(1, Codec.BYTE1, Codec.BYTE1));
+        try (BoundedInputStream in = BoundedInputStream.builder().setInputStream(new ByteArrayInputStream(new byte[] { 1, 2, 3 })).setMaxCount(3).get()) {
+            assertArrayEquals(new int[] { 1, 2, 3 }, codec.decodeInts(3, in));
+            assertEquals(3, codec.lastBandLength);
+            assertEquals(2, codec.getBCodec().lastBandLength);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { -1, 0, 1, 2 })
+    void testDecodeRejectsInvalidBandLength(final int length) throws Exception {
+        final RunCodec codec = new RunCodec(2, Codec.BYTE1, Codec.BYTE1);
+        assertThrows(Pack200Exception.class, () -> codec.decodeInts(length, new ByteArrayInputStream(new byte[] { 1, 2, 3 })));
+    }
+
+    @Test
+    void testDecodeRejectsInvalidNestedBandLength() throws Exception {
+        final RunCodec codec = new RunCodec(1, Codec.BYTE1, new RunCodec(2, Codec.BYTE1, Codec.BYTE1));
+        assertThrows(Pack200Exception.class, () -> codec.decodeInts(3, new ByteArrayInputStream(new byte[] { 1, 2, 3 })));
+    }
+
+    @Test
+    void testRunSubclassDecodingPreserved() throws Exception {
+        final RunCodec custom = new RunCodec(1, Codec.BYTE1, Codec.BYTE1) {
+            @Override
+            public int decode(final InputStream in, final long last) {
+                return 42;
+            }
+
+            @Override
+            public int[] decodeInts(final int n, final InputStream in) {
+                final int[] result = new int[n];
+                Arrays.fill(result, 42);
+                return result;
+            }
+        };
+        final RunCodec scalar = new RunCodec(1, Codec.BYTE1, custom);
+        final ByteArrayInputStream in = new ByteArrayInputStream(new byte[] { 7 });
+        assertEquals(7, scalar.decode(in));
+        assertEquals(42, scalar.decode(in));
+        assertEquals(42, scalar.decode(in));
+        final RunCodec bulk = new RunCodec(1, Codec.BYTE1, custom);
+        assertArrayEquals(new int[] { 7, 42, 42 }, bulk.decodeInts(3, new ByteArrayInputStream(new byte[] { 7 })));
     }
 
     @Test
@@ -135,6 +281,17 @@ class RunCodecTest {
 
         // Should only throw an IOException and not an OutOfMemoryError
         assertThrows(IOException.class, () -> popCodec.decodeInts(Integer.MAX_VALUE - 1, new ByteArrayInputStream(bandEncoded)));
+    }
+
+    @Test
+    void testPopulationWithDeltaRunCodec() throws Exception {
+        final RunCodec run = new RunCodec(3, new BHSDCodec(1, 256, 0, 1), new BHSDCodec(2, 1, 1, 1));
+        final PopulationCodec codec = new PopulationCodec(Codec.BYTE1, Codec.BYTE1, run);
+        final byte[] encoded = { 7, 7, 0, 0, 0, 0, 0, (byte) 128, (byte) 128, (byte) 128, 1, 1 };
+        final int[] expected = { 128, 0, 128, 510, 509 };
+        final ByteArrayInputStream in = new ByteArrayInputStream(encoded);
+        assertArrayEquals(expected, codec.decodeInts(expected.length, in));
+        assertEquals(0, in.available());
     }
 
     @ParameterizedTest

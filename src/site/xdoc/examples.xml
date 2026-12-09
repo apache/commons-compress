@@ -98,11 +98,35 @@ CompressorInputStream input = new CompressorStreamFactory()
         constructor argument that can be used to set an upper limit of
         memory that may be used while decompressing or compressing a
         stream. As of 1.14 this setting only affects decompressing Z,
-        XZ and LZMA compressed streams.</p>
+        XZ and LZMA compressed streams. Since 1.29.0 it also limits the
+        generated JAR bytes cached in memory when unpacking Pack200. For Pack200,
+        unpacker working memory, unused buffer capacity, and temporary allocations
+        are not included in the limit.</p>
+        <p>Since 1.29.0, factory constructors without an explicit memory limit,
+        and LZMA, XZ, and Pack200 input stream builders and constructors without
+        an explicit limit, default to 1 GiB (1,048,576 KiB). Configure a different
+        limit with <code>new CompressorStreamFactory(false, limitKiB)</code> or
+        the input stream builder's <code>setMemoryLimitKiB(limitKiB)</code> method.
+        Set the limit to <code>-1</code> to retain unlimited operation.</p>
+        <p>XZ-compressed ZIP entries read by <code>ZipFile</code> or
+        <code>ZipArchiveInputStream</code> also use the XZ decoder's default
+        limit. Those ZIP APIs do not expose a memory-limit override.</p>
+        <p>The limit covers estimated decoder memory for Z, LZMA, and XZ, and
+        generated JAR bytes cached in memory for Pack200. Pack200's
+        <code>TEMP_FILE</code> strategy is unaffected. This is not a total JVM
+        memory budget: smaller heaps, concurrent streams, and allocations outside
+        the estimate can still exhaust memory. Applications should select limits
+        appropriate to their available resources and also bound output and processing time.</p>
+        <p>Z decompression supports maximum code widths from 9 to 16 bits and
+        rejects unsupported widths before allocating tables, even with an unlimited
+        memory setting. Its tables require at most 384 KiB, excluding object and array overhead.</p>
         <p>Since Compress 1.19 <code>SevenZFile</code> also has an
         optional constructor to pass an upper memory limit which is supported
         in LZMA compressed streams. Since Compress 1.21 this setting
-        also is taken into account when reading the metadata of an archive.</p>
+        also is taken into account when reading the metadata of an archive.
+        Since 1.29.0, the declared decoded header size, rounded up to KiB, is
+        checked against this limit before creating the header decoders, regardless
+        of their codec. The limit is not an exact bound on total JVM heap usage.</p>
         <p>For the Snappy and LZ4 formats the amount of memory used
         during compression is directly proportional to the window
         size.</p>

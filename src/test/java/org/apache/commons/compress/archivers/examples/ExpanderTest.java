@@ -21,6 +21,7 @@ package org.apache.commons.compress.archivers.examples;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -34,6 +35,7 @@ import java.io.OutputStream;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 import org.apache.commons.compress.AbstractTest;
@@ -44,9 +46,15 @@ import org.apache.commons.compress.archivers.ArchiveStreamFactory;
 import org.apache.commons.compress.archivers.StreamingNotSupportedException;
 import org.apache.commons.compress.archivers.sevenz.SevenZFile;
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarFile;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
 import org.apache.commons.compress.archivers.zip.ZipFile;
+import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ExpanderTest extends AbstractTest {
 
@@ -57,6 +65,39 @@ class ExpanderTest extends AbstractTest {
         final byte[] expected = ("Hello, world " + suffix).getBytes(UTF_8);
         final byte[] actual = Files.readAllBytes(tempResultDir.toPath().resolve(fileName));
         assertArrayEquals(expected, actual);
+    }
+
+    /**
+     * Checks the contents selected by an exact ZIP entry name.
+     *
+     * @param zip      the archive to read.
+     * @param name     the entry name.
+     * @param expected the expected contents.
+     * @throws IOException if the entry cannot be read.
+     */
+    private void assertZipEntryContents(final ZipFile zip, final String name, final String expected) throws IOException {
+        final ZipArchiveEntry entry = zip.getEntry(name);
+        assertNotNull(entry, name);
+        try (InputStream in = zip.getInputStream(entry)) {
+            assertArrayEquals(expected.getBytes(UTF_8), IOUtils.toByteArray(in));
+        }
+    }
+
+    /**
+     * Expands the fixture through the requested ZIP reader.
+     *
+     * @param zip       the seekable archive reader.
+     * @param streaming whether to use a separate streaming reader.
+     * @throws IOException if extraction fails.
+     */
+    private void expandZip(final ZipFile zip, final boolean streaming) throws IOException {
+        if (streaming) {
+            try (InputStream in = Files.newInputStream(archive.toPath()); ZipArchiveInputStream stream = new ZipArchiveInputStream(in)) {
+                new Expander().expand(stream, tempResultDir);
+            }
+        } else {
+            new Expander().expand(zip, tempResultDir);
+        }
     }
 
     private void setup7z() throws IOException {
@@ -79,6 +120,30 @@ class ExpanderTest extends AbstractTest {
             aos.write("Hello, world 2".getBytes(UTF_8));
             aos.closeArchiveEntry();
             aos.finish();
+        }
+    }
+
+    /**
+     * Creates two entries that share an output path, followed by an unrelated entry.
+     *
+     * @param format    the archive format.
+     * @param firstName the first entry's name.
+     * @throws IOException if the archive cannot be written.
+     */
+    private void setupArchiveWithCollidingEntries(final String format, final String firstName) throws IOException {
+        archive = newTempFile("collisions." + format);
+        final Path contentFile = newTempFile("entry-content").toPath();
+        final String[] names = {firstName, "policy.json", "after.txt"};
+        final String[] contents = {"Original policy with longer content", "Updated policy", "After policy"};
+        try (OutputStream out = Files.newOutputStream(archive.toPath());
+                ArchiveOutputStream<ArchiveEntry> aos = ArchiveStreamFactory.DEFAULT.createArchiveOutputStream(format, out)) {
+            for (int i = 0; i < names.length; i++) {
+                final byte[] data = contents[i].getBytes(UTF_8);
+                Files.write(contentFile, data);
+                aos.putArchiveEntry(aos.createArchiveEntry(contentFile, names[i]));
+                aos.write(data);
+                aos.closeArchiveEntry();
+            }
         }
     }
 
@@ -258,6 +323,23 @@ class ExpanderTest extends AbstractTest {
         verifyTargetDir();
     }
 
+    @ParameterizedTest(name = "streaming={0}")
+    @ValueSource(booleans = {false, true})
+    void testTarDuplicateEntries(final boolean streaming) throws IOException {
+        setupArchiveWithCollidingEntries("tar", "policy.json");
+        if (streaming) {
+            try (InputStream in = Files.newInputStream(archive.toPath()); TarArchiveInputStream stream = new TarArchiveInputStream(in)) {
+                new Expander().expand(stream, tempResultDir);
+            }
+        } else {
+            try (TarFile tar = TarFile.builder().setFile(archive).get()) {
+                new Expander().expand(tar, tempResultDir);
+            }
+        }
+        assertArrayEquals("Updated policy".getBytes(UTF_8), Files.readAllBytes(tempResultDir.toPath().resolve("policy.json")));
+        assertArrayEquals("After policy".getBytes(UTF_8), Files.readAllBytes(tempResultDir.toPath().resolve("after.txt")));
+    }
+
     @Test
     void testTarFileVersion() throws IOException, ArchiveException {
         setupTar();
@@ -267,6 +349,18 @@ class ExpanderTest extends AbstractTest {
         verifyTargetDir();
     }
 
+    @ParameterizedTest(name = "streaming={0}")
+    @ValueSource(booleans = {false, true})
+    void testZipDuplicateEntries(final boolean streaming) throws IOException {
+        setupArchiveWithCollidingEntries("zip", "policy.json");
+        try (ZipFile zip = ZipFile.builder().setFile(archive).get()) {
+            assertZipEntryContents(zip, "policy.json", "Original policy with longer content");
+            expandZip(zip, streaming);
+        }
+        assertArrayEquals("Updated policy".getBytes(UTF_8), Files.readAllBytes(tempResultDir.toPath().resolve("policy.json")));
+        assertArrayEquals("After policy".getBytes(UTF_8), Files.readAllBytes(tempResultDir.toPath().resolve("after.txt")));
+    }
+
     @Test
     void testZipFileVersion() throws IOException, ArchiveException {
         setupZip();
@@ -274,6 +368,19 @@ class ExpanderTest extends AbstractTest {
             new Expander().expand(f, tempResultDir);
         }
         verifyTargetDir();
+    }
+
+    @ParameterizedTest(name = "streaming={0}")
+    @ValueSource(booleans = {false, true})
+    void testZipNormalizedEntryNames(final boolean streaming) throws IOException {
+        setupArchiveWithCollidingEntries("zip", "./policy.json");
+        try (ZipFile zip = ZipFile.builder().setFile(archive).get()) {
+            assertZipEntryContents(zip, "./policy.json", "Original policy with longer content");
+            assertZipEntryContents(zip, "policy.json", "Updated policy");
+            expandZip(zip, streaming);
+        }
+        assertArrayEquals("Updated policy".getBytes(UTF_8), Files.readAllBytes(tempResultDir.toPath().resolve("policy.json")));
+        assertArrayEquals("After policy".getBytes(UTF_8), Files.readAllBytes(tempResultDir.toPath().resolve("after.txt")));
     }
 
     private void verifyTargetDir() throws IOException {

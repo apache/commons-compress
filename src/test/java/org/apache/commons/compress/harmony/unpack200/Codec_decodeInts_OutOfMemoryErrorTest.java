@@ -78,7 +78,7 @@ class Codec_decodeInts_OutOfMemoryErrorTest {
     @Test
     void test() throws IOException {
         final byte[] input = Base64.getDecoder().decode(BASE64_BYTES);
-        try (InputStream is = new Pack200CompressorInputStream(new ByteArrayInputStream(input), Pack200Strategy.TEMP_FILE)) {
+        try (InputStream is = Pack200CompressorInputStream.builder().setInputStream(new ByteArrayInputStream(input)).setStrategy(Pack200Strategy.TEMP_FILE).get()) {
             // do nothing
         }
 

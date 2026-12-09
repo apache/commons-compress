@@ -307,6 +307,7 @@ public class ZipArchiveEntry extends ZipEntry implements ArchiveEntry, EntryStre
     private long localHeaderOffset = OFFSET_UNKNOWN;
     private long dataOffset = OFFSET_UNKNOWN;
     private boolean isStreamContiguous;
+    private boolean localFileHeaderNameDivergent;
 
     private NameSource nameSource = NameSource.NAME;
 
@@ -1069,6 +1070,22 @@ public class ZipArchiveEntry extends ZipEntry implements ArchiveEntry, EntryStre
         return isDirectoryEntryName(getName());
     }
 
+    /**
+     * Tests whether {@link ZipFile} observed different raw file name bytes in this entry's local file header and central directory.
+     *
+     * <p>
+     * This value is set when {@link ZipFile} reads local file header data. A value of {@code false} can also mean that the headers were not compared,
+     * for example when reading with {@link ZipArchiveInputStream} or ignoring local file headers. The comparison does not account for encoding flags
+     * or Unicode extra fields and does not establish whether different readers resolve the same name.
+     * </p>
+     *
+     * @return true if a raw file name mismatch was detected, false otherwise.
+     * @since 1.29.0
+     */
+    public boolean isLocalFileHeaderNameDivergent() {
+        return localFileHeaderNameDivergent;
+    }
+
     @Override
     public boolean isStreamContiguous() {
         return isStreamContiguous;
@@ -1382,6 +1399,15 @@ public class ZipArchiveEntry extends ZipEntry implements ArchiveEntry, EntryStre
         internalSetLastModifiedTime(fileTime);
         setExtraTimeFields();
         return this;
+    }
+
+    /**
+     * Sets whether {@link ZipFile} observed different raw file name bytes in the local file header and central directory.
+     *
+     * @param localFileHeaderNameDivergent whether the raw file name bytes differed.
+     */
+    void setLocalFileHeaderNameDivergent(final boolean localFileHeaderNameDivergent) {
+        this.localFileHeaderNameDivergent = localFileHeaderNameDivergent;
     }
 
     /**

@@ -43,7 +43,7 @@ The <action> type attribute can be add,update,fix,remove.
   </properties>
   <body>
     <release version="1.29.0" date="YYYY-MM-DD" description="This is a feature and maintenance release. Java 8 or later is required. This release updates Apache Commons Lang to 3.18.0 to pick up the fix for CVE-2025-48924 (https://nvd.nist.gov/vuln/detail/CVE-2025-48924), but is not affected by it.">
-      <!-- FIX sevenz -->      
+      <!-- FIX sevenz -->
       <action type="fix" issue="COMPRESS-702" dev="ggregory" due-to="Zhang Di, Lastoneee">[7-Zip] Performance issue in SevenZFile #681.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] Fix kilobyte to kibibyte conversion in SevenZFile.ArchiveStatistics.assertValidity(int).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] Fix kilobyte to kibibyte conversion in SevenZFile.ArchiveStatistics.toString().</action>
@@ -53,7 +53,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Tyler Nighswander, Gary Gregory">[7-Zip] Fix format string in SevenZFile.assertFitsIntoNonNegativeInt(String, long).</action>
       <action type="fix" dev="ggregory" due-to="Tyler Nighswander, Gary Gregory, Stanislav Fort">[7-Zip] SevenZFile now throws a MemoryLimitException (an IOException subclass) instead of an OutOfMemoryError.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] DeltaDecoder.encode(OutputStream, Object) looses the underlying exception when throwing its IOException subclass.</action>
-      <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] AES256SHA256Decoder now enforces the CPP source k_NumCyclesPower_Supported_MAX = 24 limit.</action>
+      <action type="fix" dev="ggregory" due-to="Gary Gregory, Stanislav Fort">[7-Zip] AES256SHA256Decoder now enforces the CPP source k_NumCyclesPower_Supported_MAX = 24 limit.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] Don't loose precision while reading folders from a SevenZFile.</action>
       <action type="fix" dev="ggregory" due-to="Roel van Dijk, Gary Gregory">[7-Zip] Improve some exception messages in TarUtils and TarArchiveEntry.</action>
       <action type="fix" dev="pkarwasz" due-to="Piotr P. Karwasz">[7-Zip] SevenZFile now enforces the same folder and coder limits as the CPP implementation.</action>
@@ -67,6 +67,10 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] AES256SHA256Decoder now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] SevenZMethodConfiguration now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[7-Zip] SevenZOutputFile now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[7-Zip] Correct substream memory accounting, enforce the configured memory limit, and reject missing substream sizes.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[7-Zip] Enforce the configured memory limit on decoded header sizes before creating decoders, and close archive channels on I/O failures during construction.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[7-Zip] Use a fresh initialization vector for each encrypted entry and preserve per-entry metadata when entries are renamed.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[7-Zip] Reuse derived AES keys within each SevenZFile using a bounded cache shared by header and entry decoding, and clear cached keys on eviction and close.</action>
       <!-- FIX bzip2 -->
       <action type="fix" dev="ggregory" due-to="Tyler Nighswander, Gary Gregory">[BZip2] BZip2CompressorInputStream now throws CompressorException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="pkarwasz" due-to="Tyler Nighswander, Piotr P. Karwasz">[BZip2] BZip2 input streams treat Huffman codes longer than 20 bits as corrupted data, matching the behavior of the reference implementation.</action>
@@ -80,6 +84,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory, KALI 834X">[Dump] DumpArchiveEntry rejects out-of-range directory header count (#781).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[Dump] DumpArchiveInputStream now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[Dump] TapeArchiveInputStream now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Dump] Resolve pending directory entries incrementally without repeated global scans or retaining full ancestor paths (f018).</action>
       <!-- FIX zip -->
       <action type="fix" dev="ggregory" due-to="Dominik Stadler, Gary Gregory" issue="COMPRESS-598">[Zip] ZipArchiveInputStream.read(byte[], int, int) now throws an IOException instead of a NullPointerException.</action>
       <action type="fix" dev="ggregory" due-to="Tyler Nighswander, Gary Gregory">[Zip] ZipFile.createBoundedInputStream(long, long) now throws an ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
@@ -96,6 +101,9 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="pkarwasz" due-to="KALI 834X, Gary Gregory">[Zip] Fix Zip rcount field width in x0015 and x0016 certificate id extra fields (#787).</action>
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Zip] Reject negative ZIP64 offsets in positionAtCentralDirectory64 (#794).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[Zip] UnshrinkingInputStreamnow now throws CompressorException instead of IllegalArgumetException/IllegalStateException.</action>
+      <action type="fix" dev="ggregory">[Zip] Apply the 1 GiB XZ decoder memory limit when reading XZ-compressed entries with ZipFile or ZipArchiveInputStream; these ZIP APIs do not expose a memory-limit override.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Zip] Validate local file header signatures when ZipFile resolves entry data offsets, including deferred and raw reads.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Zip] Reject inconsistent sizes in unencrypted STORED entries in ZipArchiveInputStream while preserving encrypted-entry skipping.</action>
       <!-- FIX TAR -->
       <action type="fix" dev="pkarwasz" due-to="Tyler Nighswander, Piotr P. Karwasz, Gary Gregory">>[TAR] Uniform handling of special tar records in TarFile and TarArchiveInputStream.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory, Stanislav Fort">[TAR] TarArchiveOutputStream now throws a ArchiveException instead of an OutOfMemoryError.</action>
@@ -113,6 +121,8 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[TAR] TarArchiveOutputStream now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[TAR] TarArchiveInputStream now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[TAR] TarUtils now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[TAR] Account for sparse maps and unreferenced stored bytes when advancing TarArchiveInputStream entries, preserving declared entry sizes and detecting truncated sparse payloads (f014).</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[TAR] Return independent streams for sparse TarFile entries, supporting repeated reads and entries with duplicate names.</action>
       <!-- FIX ar -->
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[AR] ArArchiveInputStream.readGNUStringTable(byte[], int, int) now provides a better exception message, wrapping the underlying exception.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[AR] ArArchiveInputStream.read(byte[], int, int) now throws ArchiveException instead of ArithmeticException.</action>
@@ -132,10 +142,20 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Unpack200] Reject negative counts in pack200 parseCPUTF8/SignatureReferences (#789).</action>
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Unpack200] Reject out-of-range cpUTF8Prefix in CpBands.parseCpUtf8 (#800).</action>
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Unpack200] Remove Error rethrow in pack200 ReferenceForm and NewClassRefForm (unpack200 package) (#805).</action>
-      <!-- FIX pack200 -->      
+      <action type="fix" dev="ggregory" due-to="Gary Gregory">[Unpack200] Preserve known input bounds when unpacking files and buffering streams.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Avoid quadratic scanning when rewriting switch bytecode targets.</action>
+      <action type="fix" dev="ggregory">[Unpack200] Normalize delta band values in constant time per value, including run and population codecs.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Parse and write deeply nested annotation values without recursive calls or a fixed nesting limit, including annotation defaults.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Reconstruct inner-class outer names in linear time, avoiding repeated copying for names with many separators.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Index inner-class tuples once per class-band read to avoid repeated linear scans when resolving class attributes.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Unpack200] Cache custom attribute replication and union offsets to avoid repeatedly scanning preceding occurrences.</action>
+      <!-- FIX pack200 -->
       <action type="fix" dev="ggregory" due-to="Gary Gregory, Igor Morgenstern">[Pack200] org.apache.commons.compress.harmony.pack200 now throws Pack200Exception, IllegalArgumentException, IllegalStateException, instead of other runtime exceptions and Error.</action>
       <action type="fix" dev="ppkarwasz" due-to="Raeps">[Pack200] Extract duplicate code in org.apache.commons.compress.harmony.pack200.IntList.</action>
       <action type="fix" dev="pkarwasz" due-to="Piotr P. Karwasz">[Pack200] Simplify `PackingUtils` by leveraging Commons IO.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Pack200] Avoid copying the complete in-memory cache when opening its input view.</action>
+      <action type="fix" dev="ggregory">[Pack200] Default the in-memory generated JAR cache limit to 1 GiB; explicit negative limits retain unlimited caching and the temporary-file strategy is unaffected.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[Pack200] Reject invalid codec nesting and parse and decode valid Run codec chains without unbounded recursion.</action>
       <!-- FIX cpio -->
       <action type="fix" dev="ggregory" due-to="Stan, Gary Gregory">[Cpio] CpioArchiveEntry now throws ArchiveException instead of Arithmetic exception.</action>
       <action type="fix" dev="ggregory" due-to="Stan, Gary Gregory">[Cpio] CpioArchiveInputStream.getNextEntry() now throws a MemoryLimitException instead of OutOfMemoryError when it can't process input greater than available memory.</action>
@@ -152,9 +172,11 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[GZip] GzipParameters.setOperatingSystem(int) now throws CompressorException on illegal input.</action>
       <action type="fix" issue="COMPRESS-705" dev="ggregory" due-to="Mario Fredenhagen, Gary Gregory">[GZip] GZip IOException: Extra subfield length exceeds remaining bytes in extra field; use new option GzipCompressorInputStream.Builder.setIgnoreExtraField(boolean).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory, KALI 834X">[GZip] GzipCompressorInputStream now throws CompressorException instead of IllegalArgumetException/IllegalStateException.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">[GZip] Bound file name and comment buffering to 65,535 bytes per field by default; configure longer fields with GzipCompressorInputStream.Builder.setMaxHeaderStringLength(int).</action>
       <!-- FIX snappy -->
       <action type="fix" dev="ggregory" due-to="Stanislav Fort, Gary Gregory">[Snappy] Fix for when a valid raw Snappy stream with uncompressed size > 2 GiB used to decompress and then fail at physical EOF with a “Premature end of stream” exception instead of completing cleanly.</action>
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Snappy] Avoid unbounded recursion on empty frames in framed snappy decoders (#803).</action>
+      <action type="fix" dev="ggregory">[Snappy] Reject overflowing literal lengths and avoid recursive reads in raw Snappy decompression.</action>
       <!-- FIX deflate64 -->
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[Deflate64] Reject invalid literal/length and distance codes in Deflate64 decoder (#785).</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[Deflate64] Deflate64CompressorInputStream now throws CompressorException instead of IllegalArgumetException/IllegalStateException.</action>
@@ -166,8 +188,14 @@ The <action> type attribute can be add,update,fix,remove.
       <!-- FIX lz4 -->
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[LZ4] BlockLZ4CompressorOutputStream now throws CompressorException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="KALI 834X, Gary Gregory">[LZ4] Avoid unbounded recursion on empty frames in framed lz4 decoders (#803).</action>
+      <!-- FIX lzma -->
+      <action type="fix" dev="ggregory">[LZMA] Default LZMACompressorInputStream builders and constructors without an explicit memory limit to 1 GiB; explicit -1 retains unlimited operation.</action>
       <!-- FIX lzw -->
       <action type="fix" dev="ggregory" due-to="Gary Gregory">[LZW] LZWInputStream now throws CompressorException instead of IllegalArgumetException/IllegalStateException.</action>
+      <!-- FIX xz -->
+      <action type="fix" dev="ggregory">[XZ] Default XZCompressorInputStream builders and constructors without an explicit memory limit to 1 GiB; explicit -1 retains unlimited operation.</action>
+      <!-- FIX z -->
+      <action type="fix" dev="ggregory">[Z] Reject maximum code widths outside 9 to 16 bits before allocating LZW tables, independently of the configured memory limit.</action>
       <!-- FIX lha -->
       <action type="fix" dev="ggregory" due-to="Fredrik Kjellberg, Gary Gregory">[LHA] Add tests for lh5 decompression (#807).</action>
       <!-- FIX general -->      
@@ -208,7 +236,9 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="fix" dev="ggregory" due-to="Gary Gregory">Add and use ArchiveException.requireNonNegative(long, Supplier&lt;String&gt;)</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">ArchiveStreamFactory now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
       <action type="fix" dev="ggregory" due-to="Gary Gregory">ExactMath now throws ArchiveException instead of IllegalArgumetException/IllegalStateException.</action>
-      <action type="fix" dev="ggregory" due-to="Andrew Gawron, Sharang Gupta" issue="COMPRESS-639">[Zip] ZipArchiveOutputStream no longer throws a NullPointerException or writes wrong local header offsets to the central directory for equal entries (same name, time, size and CRC), such as those added by ParallelScatterZipCreator #826.</action>
+      <action type="fix" dev="ggregory">[Compressors] Default CompressorStreamFactory constructors without an explicit memory limit to 1 GiB for Z, LZMA, XZ, and Pack200; explicit -1 retains unlimited operation.</action>
+      <action type="fix" dev="ggregory">[7-Zip] Avoid integer overflow when converting kilobyte memory limits to kibibytes.</action>
+      <action type="fix" dev="ggregory" due-to="Claude Security, Gary Gregory">Clarify that ArchiveEntry.resolveIn(Path) validates paths lexically and does not protect against symbolic or hard links.</action>
       <!-- ADD -->
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add MemoryLimitException.MemoryLimitException(long, long).</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add CompressException.CompressException(String, Object...).</action>
@@ -241,19 +271,26 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add and use ArchiveException.requireNonNull(T, String).</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add and use CompressException.requireNonNull(Class, T, String).</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add and use CpioArchiveEntry.setTimeMillis(long).</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Add Pack200CompressorInputStream.builder() and Builder; deprecate constructors with strategy or properties parameters.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Add Pack200CompressorInputStream.Builder.setMemoryLimitKiB(int) and apply the CompressorStreamFactory memory limit to the Pack200 JAR cache.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Add AbstractCompressorBuilder to share memory-limit configuration across the Pack200, XZ, and LZMA input stream builders.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">Add AbstractCompressBuilder to share memory-limit configuration across archive and compressor builders.</action>
+      <action type="add" dev="ggregory" due-to="Gary Gregory">[Zip] Add optional rejection and detection of different raw local-header and central-directory file names while preserving default Unicode name and comment resolution.</action>
+      <action type="add" dev="ggregory" due-to="Claude Security, Gary Gregory">[Gzip] Add org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream.Builder.setMaxHeaderStringLength(int).</action>
       <!-- UPDATE -->
-      <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-parent from 85 to 106 #707, #752.</action>
-      <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-lang3 from 3.18.0 to 3.21.0.</action>
+      <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-parent from 85 to 108 #707, #752.</action>
+      <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-lang3 from 3.18.0 to 3.22.0.</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory, Dependabot">Bump com.github.luben:zstd-jni from 1.5.7-4 to 1.5.7-6 #717, #740.</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory, Dependabot">Bump com.github.luben:zstd-jni from 1.5.7-6 to 1.5.7-7 #768 https://github.com/luben/zstd-jni/compare/v1.5.7-6...v1.5.7-7.</action>
-      <action type="update" dev="ggregory" due-to="Gary Gregory, Dependabot">Bump com.github.luben:zstd-jni from 1.5.7-7 to 1.5.7-22 (#778, #820).</action>
-      <action type="update" dev="ggregory" due-to="Dependabot, Gary Gregory">Bump com.github.marschall:memoryfilesystem from 2.8.1 to 2.8.2 #727.</action>
+      <action type="update" dev="ggregory" due-to="Gary Gregory, Dependabot">Bump com.github.luben:zstd-jni from 1.5.7-7 to 1.5.7-28 (#778, #820, #827, #850).</action>
+      <action type="update" dev="ggregory" due-to="Dependabot, Gary Gregory">Bump com.github.marschall:memoryfilesystem from 2.8.1 to 2.8.4 #727, #852.</action>
       <action type="update" dev="ggregory" due-to="Dependabot, Gary Gregory">Bump commons-codec:commons-codec from 1.19.0 to 1.23.0 #745.</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.tukaani:xz from 1.10 to 1.11, https://github.com/tukaani-project/xz-java/compare/v1.10..v1.11</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.tukaani:xz from 1.11 to 1.12, #767, https://github.com/tukaani-project/xz-java/compare/v1.11...v1.12</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump Bump io.airlift:aircompressor from 2.0.2 to 2.0.3 #760.</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump commons-io:commons-io from 2.21.0 to 2.22.0.</action>
       <action type="update" dev="ggregory" due-to="Dependabot">Bump org.slf4j:slf4j-* from 2.0.16 to 2.0.19, use the BOM POM org.slf4j:slf4j-bom.</action>
+      <action type="update" dev="ggregory" due-to="Claude Security, Gary Gregory">Document duplicate entry lookup and output-path collisions in ZipFile and Expander without changing extraction behavior.</action>
       <!-- REMOVE -->
       <action type="remove" dev="pkarwasz" due-to="Piotr P. Karwasz">Deprecate IOUtils.readFully and IOUtils.skip.</action>
       <action type="remove" dev="ggregory" due-to="Piotr P. Karwasz">Deprecate FlushShieldFilterOutputStream.</action>

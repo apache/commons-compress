@@ -60,6 +60,16 @@
         is cached in memory but you should switch to the temporary
         file option if your archives are really big.</p>
 
+        <p>Since 1.29.0, <code>Pack200CompressorInputStream.Builder.setMemoryLimitKiB</code>
+        can limit the size of the generated JAR cached by the in-memory strategy.
+        The default is 1 GiB (1,048,576 KiB). Set a negative value, such as -1,
+        to leave the cache unlimited.
+        If a write would exceed the limit, construction throws
+        <code>MemoryLimitException</code> and closes the source stream. The limit
+        counts JAR bytes, including headers and possibly compressed entries; it
+        does not bound unpacker working memory, unused buffer capacity, or temporary
+        allocations during cache growth. The temporary-file strategy is unaffected.</p>
+
         <p>Given there always is an intermediate result
         the <code>getBytesRead</code> and <code>getCount</code>
         methods of <code>Pack200CompressorInputStream</code> are

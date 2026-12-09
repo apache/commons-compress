@@ -88,6 +88,11 @@ import org.apache.commons.io.input.BoundedInputStream;
  * <li>getEntries and getEntry return {@code org.apache.commons.compress.archivers.zip.ZipArchiveEntry} instances.</li>
  * <li>close is allowed to throw IOException.</li>
  * </ul>
+ *
+ * <p>
+ * Local file header signatures are checked when resolving entry data offsets. This check does not reject overlapping entries or verify the CRC of their
+ * contents, and does not guarantee that a sequential reader such as {@link ZipArchiveInputStream} exposes the same entries.
+ * </p>
  */
 public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
 
@@ -134,6 +139,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
         private static final Charset DEFAULT_CHARSET = StandardCharsets.UTF_8;
         private boolean useUnicodeExtraFields = true;
         private boolean ignoreLocalFileHeader;
+        private boolean rejectLocalFileHeaderNameDivergence;
         private long maxNumberOfDisks = 1;
         private String name;
         private IOFunction<InputStream, InputStream> zstdInputStreamFactory;
@@ -166,6 +172,13 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
         /**
          * Sets whether to ignore information stored inside the local file header.
          *
+         * <p>
+         * When {@code true}, local file headers are not read while opening the archive. Their signatures and lengths are still read when an entry's data
+         * offset is first needed, including by {@link ZipFile#getInputStream(ZipArchiveEntry)}, {@link ZipFile#getRawInputStream(ZipArchiveEntry)}, and
+         * {@link ZipFile#copyRawEntries(ZipArchiveOutputStream, ZipArchiveEntryPredicate)}. An invalid signature causes an {@link ArchiveException} at that
+         * point. When {@code false}, an invalid signature causes {@link #get()} to fail instead.
+         * </p>
+         *
          * @param ignoreLocalFileHeader whether to ignore information stored inside.
          * @return {@code this} instance.
          */
@@ -187,6 +200,33 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
 
         Builder setName(final String name) {
             this.name = name;
+            return this;
+        }
+
+        /**
+         * Sets whether to reject entries whose local file header and central directory contain different raw file name bytes. Defaults to {@code false}.
+         *
+         * <p>
+         * When enabled, a mismatch causes {@link #get()} to throw an {@link ArchiveException} while reading the local file headers. When disabled,
+         * mismatches are recorded via {@link ZipArchiveEntry#isLocalFileHeaderNameDivergent()} without changing file name or comment resolution.
+         * InfoZIP Unicode extra fields continue to be handled according to {@link #setUseUnicodeExtraFields(boolean)}.
+         * </p>
+         *
+         * <p>
+         * Only raw file name bytes are compared, not encoding flags or Unicode extra fields. Matching bytes do not guarantee that different ZIP readers
+         * resolve the same name.
+         * </p>
+         *
+         * <p>
+         * Has no effect if {@link #setIgnoreLocalFileHeader(boolean) ignoreLocalFileHeader} is set, because local file names are not read then.
+         * </p>
+         *
+         * @param rejectLocalFileHeaderNameDivergence whether to reject entries with different raw file name bytes in the two headers.
+         * @return {@code this} instance.
+         * @since 1.29.0
+         */
+        public Builder setRejectLocalFileHeaderNameDivergence(final boolean rejectLocalFileHeaderNameDivergence) {
+            this.rejectLocalFileHeaderNameDivergence = rejectLocalFileHeaderNameDivergence;
             return this;
         }
 
@@ -460,7 +500,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
     /**
      * Number of bytes in local file header up to the &quot;length of file name&quot; entry.
      */
-    private static final long LFH_OFFSET_FOR_FILENAME_LENGTH =
+    private static final int LFH_OFFSET_FOR_FILENAME_LENGTH =
     // @formatter:off
         /* local file header signature     */ ZipConstants.WORD
         /* version needed to extract       */ + ZipConstants.SHORT
@@ -470,8 +510,13 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
         /* last mod file date              */ + ZipConstants.SHORT
         /* CRC-32                          */ + ZipConstants.WORD
         /* compressed size                 */ + ZipConstants.WORD
-        /* uncompressed size               */ + (long) ZipConstants.WORD;
+        /* uncompressed size               */ + ZipConstants.WORD;
     // @formatter:on
+
+    /**
+     * Length of the fixed part of a local file header, including the file name and extra field lengths.
+     */
+    private static final int LFH_LEN = LFH_OFFSET_FOR_FILENAME_LENGTH + ZipConstants.SHORT + ZipConstants.SHORT;
 
     /**
      * Compares two ZipArchiveEntries based on their offset within the archive.
@@ -696,6 +741,11 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
     private final boolean useUnicodeExtraFields;
 
     /**
+     * Whether different raw file name bytes in an entry's local file header and central directory cause opening the archive to fail.
+     */
+    private final boolean rejectLocalFileHeaderNameDivergence;
+
+    /**
      * Whether the file is closed.
      */
     private volatile boolean closed = true;
@@ -712,6 +762,11 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
 
     private final byte[] cfhBuf = new byte[CFH_LEN];
 
+    /**
+     * Reusable storage for the fixed part of a local file header.
+     */
+    private final byte[] lfhBuf = new byte[LFH_LEN];
+
     private final byte[] shortBuf = new byte[ZipConstants.SHORT];
 
     private final ByteBuffer dwordBbuf = ByteBuffer.wrap(dwordBuf);
@@ -719,6 +774,11 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
     private final ByteBuffer wordBbuf = ByteBuffer.wrap(wordBuf);
 
     private final ByteBuffer cfhBbuf = ByteBuffer.wrap(cfhBuf);
+
+    /**
+     * Channel read buffer backed by {@link #lfhBuf}.
+     */
+    private final ByteBuffer lfhBbuf = ByteBuffer.wrap(lfhBuf);
 
     private final ByteBuffer shortBbuf = ByteBuffer.wrap(shortBuf);
 
@@ -748,6 +808,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
             this.encoding = builder.getCharset();
             this.zipEncoding = ZipEncodingHelper.getZipEncoding(encoding);
             this.useUnicodeExtraFields = builder.useUnicodeExtraFields;
+            this.rejectLocalFileHeaderNameDivergence = builder.rejectLocalFileHeaderNameDivergence;
             this.zstdInputStreamFactory = builder.zstdInputStreamFactory;
             this.maxEntryNameLength = builder.getMaxEntryNameLength();
             final Map<ZipArchiveEntry, NameAndComment> entriesWithoutUTF8Flag = populateFromCentralDirectory();
@@ -1179,8 +1240,21 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
 
     /**
      * Gets a named entry or {@code null} if no entry by that name exists.
+     *
      * <p>
      * If multiple entries with the same name exist the first entry in the archive's central directory by that name is returned.
+     * </p>
+     *
+     * <p>
+     * ZIP archives may contain multiple entries with the same name. Extracting all entries with an overwrite policy may leave a later entry's contents in the
+     * output file, so an application that validates the entry returned by this method may extract different bytes. Use {@link #getEntries(String)} to detect
+     * duplicate entry names. Different names may also resolve to the same output file, so checking duplicate names alone does not detect all output-path
+     * collisions.
+     * </p>
+     *
+     * <p>
+     * Applications that validate entry contents should extract the validated entry instance using this {@link ZipFile} and prevent other entries from writing
+     * to the same output file.
      * </p>
      *
      * @param name name of the entry.
@@ -1579,7 +1653,17 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
             final int[] lens = setDataOffset(ze);
             final int fileNameLen = lens[0];
             final int extraFieldLen = lens[1];
-            skipBytes(fileNameLen);
+            final byte[] localFileName = org.apache.commons.compress.utils.IOUtils.readRange(archive, fileNameLen);
+            if (localFileName.length < fileNameLen) {
+                throw new EOFException();
+            }
+            // Record or reject raw name differences independently of Unicode name and comment resolution.
+            if (!Arrays.equals(localFileName, ze.getRawName())) {
+                ze.setLocalFileHeaderNameDivergent(true);
+                if (rejectLocalFileHeaderNameDivergence) {
+                    throw new ArchiveException("Local file header name for '%s' differs from central directory name", ze.getName());
+                }
+            }
             final byte[] localExtraData = org.apache.commons.compress.utils.IOUtils.readRange(archive, extraFieldLen);
             if (localExtraData.length < extraFieldLen) {
                 throw new EOFException();
@@ -1614,20 +1698,20 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
     private int[] setDataOffset(final ZipArchiveEntry entry) throws IOException {
         long offset = entry.getLocalHeaderOffset();
         if (isSplitZipArchive) {
-            ((ZipSplitReadOnlySeekableByteChannel) archive).position(entry.getDiskNumberStart(), offset + LFH_OFFSET_FOR_FILENAME_LENGTH);
+            ((ZipSplitReadOnlySeekableByteChannel) archive).position(entry.getDiskNumberStart(), offset);
             // the offset should be updated to the global offset
-            offset = archive.position() - LFH_OFFSET_FOR_FILENAME_LENGTH;
+            offset = archive.position();
         } else {
-            archive.position(offset + LFH_OFFSET_FOR_FILENAME_LENGTH);
+            archive.position(offset);
         }
-        wordBbuf.rewind();
-        IOUtils.readFully(archive, wordBbuf);
-        wordBbuf.flip();
-        wordBbuf.get(shortBuf);
-        final int fileNameLen = ZipShort.getValue(shortBuf);
-        wordBbuf.get(shortBuf);
-        final int extraFieldLen = ZipShort.getValue(shortBuf);
-        entry.setDataOffset(offset + LFH_OFFSET_FOR_FILENAME_LENGTH + ZipConstants.SHORT + ZipConstants.SHORT + fileNameLen + extraFieldLen);
+        lfhBbuf.rewind();
+        IOUtils.readFully(archive, lfhBbuf);
+        if (ZipLong.getValue(lfhBuf) != ZipLong.LFH_SIG.getValue()) {
+            throw new ArchiveException("Local file header signature not found at offset %,d for entry '%s'", entry.getLocalHeaderOffset(), entry.getName());
+        }
+        final int fileNameLen = ZipShort.getValue(lfhBuf, LFH_OFFSET_FOR_FILENAME_LENGTH);
+        final int extraFieldLen = ZipShort.getValue(lfhBuf, LFH_OFFSET_FOR_FILENAME_LENGTH + ZipConstants.SHORT);
+        entry.setDataOffset(offset + LFH_LEN + fileNameLen + extraFieldLen);
         if (entry.getDataOffset() + entry.getCompressedSize() > centralDirectoryStartOffset) {
             throw new ArchiveException("Data for '%s' overlaps with central directory.", entry.getName());
         }

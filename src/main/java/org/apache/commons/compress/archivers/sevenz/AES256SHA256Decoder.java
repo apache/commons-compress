@@ -38,6 +38,7 @@ import javax.crypto.spec.IvParameterSpec;
 import org.apache.commons.compress.PasswordRequiredException;
 import org.apache.commons.compress.archivers.ArchiveException;
 import org.apache.commons.io.IOUtils;
+import org.apache.commons.io.function.IOSupplier;
 
 final class AES256SHA256Decoder extends AbstractCoder {
 
@@ -55,21 +56,25 @@ final class AES256SHA256Decoder extends AbstractCoder {
         private final Coder coder;
         private final String archiveName;
         private final byte[] passwordBytes;
+        /**
+         * The archive-owned cache, or null for uncached decoding.
+         */
+        private final AES256SHA256KeyCache keyCache;
         private boolean isInitialized;
         private CipherInputStream cipherInputStream;
 
-        private AES256SHA256DecoderInputStream(final InputStream in, final Coder coder, final String archiveName, final byte[] passwordBytes) {
+        private AES256SHA256DecoderInputStream(final InputStream in, final Coder coder, final String archiveName, final byte[] passwordBytes,
+                final AES256SHA256KeyCache keyCache) {
             this.in = in;
             this.coder = coder;
             this.archiveName = archiveName;
             this.passwordBytes = passwordBytes;
+            this.keyCache = keyCache;
         }
 
         @Override
         public void close() throws IOException {
-            if (cipherInputStream != null) {
-                cipherInputStream.close();
-            }
+            IOUtils.close(cipherInputStream);
         }
 
         private CipherInputStream init() throws IOException {
@@ -106,10 +111,11 @@ final class AES256SHA256Decoder extends AbstractCoder {
                 System.arraycopy(salt, 0, aesKeyBytes, 0, saltSize);
                 System.arraycopy(passwordBytes, 0, aesKeyBytes, saltSize, Math.min(passwordBytes.length, aesKeyBytes.length - saltSize));
             } else {
-                aesKeyBytes = sha256Password(passwordBytes, numCyclesPower, salt);
+                final IOSupplier<byte[]> deriveKey = () -> sha256Password(passwordBytes, numCyclesPower, salt);
+                aesKeyBytes = keyCache == null ? deriveKey.get() : keyCache.getKey(numCyclesPower, salt, deriveKey);
             }
-            final SecretKey aesKey = AES256Options.newSecretKeySpec(aesKeyBytes);
             try {
+                final SecretKey aesKey = AES256Options.newSecretKeySpec(aesKeyBytes);
                 final Cipher cipher = Cipher.getInstance(AES256Options.TRANSFORMATION);
                 cipher.init(Cipher.DECRYPT_MODE, aesKey, new IvParameterSpec(iv));
                 cipherInputStream = new CipherInputStream(in, cipher);
@@ -117,6 +123,8 @@ final class AES256SHA256Decoder extends AbstractCoder {
                 return cipherInputStream;
             } catch (final GeneralSecurityException e) {
                 throw new ArchiveException("Decryption error (Check JCE Unlimited Strength Jurisdiction Policy Files installation).", (Throwable) e);
+            } finally {
+                Arrays.fill(aesKeyBytes, (byte) 0);
             }
         }
 
@@ -142,9 +150,10 @@ final class AES256SHA256Decoder extends AbstractCoder {
         private final byte[] cipherBlockBuffer;
         private int count;
 
-        private AES256SHA256DecoderOutputStream(final AES256Options opts, final OutputStream out) {
-            cipherOutputStream = new CipherOutputStream(out, opts.getCipher());
-            cipherBlockSize = opts.getCipher().getBlockSize();
+        private AES256SHA256DecoderOutputStream(final AES256Options opts, final OutputStream out) throws ArchiveException {
+            final Cipher cipher = opts.newCipher();
+            cipherOutputStream = new CipherOutputStream(out, cipher);
+            cipherBlockSize = cipher.getBlockSize();
             cipherBlockBuffer = new byte[cipherBlockSize];
         }
 
@@ -247,7 +256,21 @@ final class AES256SHA256Decoder extends AbstractCoder {
     @Override
     InputStream decode(final String archiveName, final InputStream in, final long uncompressedLength, final Coder coder, final byte[] passwordBytes,
             final int maxMemoryLimitKiB) {
-        return new AES256SHA256DecoderInputStream(in, coder, archiveName, passwordBytes);
+        return decode(archiveName, in, coder, passwordBytes, null);
+    }
+
+    /**
+     * Creates a decoder using the owning archive's key cache.
+     *
+     * @param archiveName the archive name used in error messages.
+     * @param in the encrypted input.
+     * @param coder the AES coder properties.
+     * @param passwordBytes the archive's fixed password, encoded as UTF-16LE, or null if none was supplied.
+     * @param keyCache the archive's key cache, or null to derive keys without caching.
+     * @return a stream that initializes decryption on its first read.
+     */
+    InputStream decode(final String archiveName, final InputStream in, final Coder coder, final byte[] passwordBytes, final AES256SHA256KeyCache keyCache) {
+        return new AES256SHA256DecoderInputStream(in, coder, archiveName, passwordBytes, keyCache);
     }
 
     @Override

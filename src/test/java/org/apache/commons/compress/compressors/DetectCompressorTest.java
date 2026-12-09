@@ -361,6 +361,6 @@ public final class DetectCompressorTest {
 
     @Test
     void testZMemoryLimit() throws Exception {
-        assertThrows(MemoryLimitException.class, () -> createInputStream("COMPRESS-386", 100));
+        assertThrows(MemoryLimitException.class, () -> createInputStream("bla.tar.Z", 100));
     }
 }
