@@ -21,6 +21,7 @@ package org.apache.commons.compress.archivers.zip;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
@@ -57,15 +58,17 @@ public class ZipSplitReadOnlySeekableByteChannel extends MultiReadOnlySeekableBy
         public int compare(final Path file1, final Path file2) {
             final String extension1 = PathUtils.getExtension(file1);
             final String extension2 = PathUtils.getExtension(file2);
-            if (!extension1.startsWith("z")) {
-                return -1;
+            final boolean isZipSeg1 = extension1 != null && extension1.length() > 1
+                    && (extension1.charAt(0) == 'z' || extension1.charAt(0) == 'Z');
+            final boolean isZipSeg2 = extension2 != null && extension2.length() > 1
+                    && (extension2.charAt(0) == 'z' || extension2.charAt(0) == 'Z');
+            if (!isZipSeg1) {
+                return isZipSeg2 ? -1 : 0;
             }
-            if (!extension2.startsWith("z")) {
+            if (!isZipSeg2) {
                 return 1;
             }
-            final Integer splitSegmentNumber1 = Integer.parseInt(extension1.substring(1));
-            final Integer splitSegmentNumber2 = Integer.parseInt(extension2.substring(1));
-            return splitSegmentNumber1.compareTo(splitSegmentNumber2);
+            return new BigInteger(extension1.substring(1)).compareTo(new BigInteger(extension2.substring(1)));
         }
     }
 
@@ -102,7 +105,7 @@ public class ZipSplitReadOnlySeekableByteChannel extends MultiReadOnlySeekableBy
         final String fileBaseName = PathUtils.getBaseName(lastSegmentPath);
         final ArrayList<Path> splitZipSegments;
         // ZIP split segments should be like z01,z02....z(n-1) based on the ZIP specification
-        final Pattern pattern = Pattern.compile(Pattern.quote(fileBaseName) + ".[zZ][0-9]+");
+        final Pattern pattern = Pattern.compile(Pattern.quote(fileBaseName) + "\\.[zZ][0-9]+");
         try (Stream<Path> walk = Files.walk(parent, 1)) {
             splitZipSegments = walk.filter(Files::isRegularFile).filter(path -> pattern.matcher(path.getFileName().toString()).matches())
                     .sorted(new ZipSplitSegmentComparator()).collect(Collectors.toCollection(ArrayList::new));
