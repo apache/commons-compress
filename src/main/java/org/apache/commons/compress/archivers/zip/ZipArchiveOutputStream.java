@@ -907,12 +907,21 @@ public class ZipArchiveOutputStream extends ArchiveOutputStream<ZipArchiveEntry>
     /**
      * Closes the underlying stream/file without finishing the archive, the result will likely be a corrupt archive.
      * <p>
-     * This method only exists to support tests that generate corrupt archives so they can clean up any temporary files.
+     * This method only exists to support tests that generate corrupt archives so they can clean up any temporary files. It is also called by
+     * {@link #close()} after {@link #finish()}, whether or not that succeeded.
+     * </p>
+     * <p>
+     * Ends the {@link Deflater} as well, so that its native memory is released when {@link #finish()} fails. Ending a Deflater more than once has no
+     * effect.
      * </p>
      */
     void destroy() throws IOException {
-        if (out != null) {
-            super.close();
+        try {
+            streamCompressor.close();
+        } finally {
+            if (out != null) {
+                super.close();
+            }
         }
     }
 
