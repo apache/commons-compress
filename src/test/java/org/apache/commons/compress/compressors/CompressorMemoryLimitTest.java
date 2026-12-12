@@ -212,7 +212,7 @@ class CompressorMemoryLimitTest extends AbstractTest {
 
     private static CompressorStreamFactory[] defaultFactories() {
         return new CompressorStreamFactory[] { new CompressorStreamFactory(), new CompressorStreamFactory(false), new CompressorStreamFactory(true),
-                CompressorStreamFactory.getSingleton() };
+                CompressorStreamFactory.getSingleton(), CompressorStreamFactory.builder().get() };
     }
 
     @Test
