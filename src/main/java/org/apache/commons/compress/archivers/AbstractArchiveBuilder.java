@@ -18,7 +18,7 @@
  */
 package org.apache.commons.compress.archivers;
 
-import org.apache.commons.io.build.AbstractStreamBuilder;
+import org.apache.commons.compress.AbstractCompressBuilder;
 
 /**
  * Base class for builder pattern implementations of all archive readers.
@@ -30,8 +30,7 @@ import org.apache.commons.io.build.AbstractStreamBuilder;
  * @param <B> The type of the concrete builder subclass.
  * @since 1.29.0
  */
-public abstract class AbstractArchiveBuilder<T, B extends AbstractArchiveBuilder<T, B>>
-        extends AbstractStreamBuilder<T, B> {
+public abstract class AbstractArchiveBuilder<T, B extends AbstractArchiveBuilder<T, B>> extends AbstractCompressBuilder<T, B> {
 
     private int maxEntryNameLength = Short.MAX_VALUE;
 

@@ -141,14 +141,7 @@ public abstract class BandSet {
                 final boolean favoredValue = Arrays.binarySearch(favored, band[i]) > -1;
                 final Codec theCodec = favoredValue ? popCodec.getFavouredCodec() : popCodec.getUnfavouredCodec();
                 if (theCodec instanceof BHSDCodec && ((BHSDCodec) theCodec).isDelta()) {
-                    final BHSDCodec bhsd = (BHSDCodec) theCodec;
-                    final long cardinality = bhsd.cardinality();
-                    while (band[i] > bhsd.largest()) {
-                        band[i] -= cardinality;
-                    }
-                    while (band[i] < bhsd.smallest()) {
-                        band[i] = Pack200Exception.addExact(band[i], cardinality);
-                    }
+                    band[i] = ((BHSDCodec) theCodec).normalize(band[i]);
                 }
             }
         }

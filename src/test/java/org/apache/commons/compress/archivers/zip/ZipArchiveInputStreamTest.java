@@ -209,9 +209,10 @@ class ZipArchiveInputStreamTest extends AbstractTest {
 
     @Test
     void testEmptyCentralDirectory() throws Exception {
-        try (ZipArchiveInputStream inputStream = ZipArchiveInputStream.builder()
-                .setURI(getURI("org/apache/commons/compress/zip/ZipFile-method.zip"))
-                .get()) {
+        final byte[] zip = Files.readAllBytes(getPath("org/apache/commons/compress/zip/ZipFile-method.zip"));
+        // Correct this fixture's unrelated STORED size mismatch to keep testing its empty central directory.
+        ZipLong.putLong(ZipLong.getValue(zip, 18), zip, 22);
+        try (ZipArchiveInputStream inputStream = ZipArchiveInputStream.builder().setByteArray(zip).get()) {
             inputStream.forEach(IOConsumer.noop());
         }
     }

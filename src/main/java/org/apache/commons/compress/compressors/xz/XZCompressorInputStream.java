@@ -22,12 +22,11 @@ import java.io.IOException;
 import java.io.InputStream;
 
 import org.apache.commons.compress.MemoryLimitException;
+import org.apache.commons.compress.compressors.AbstractCompressorBuilder;
 import org.apache.commons.compress.compressors.CompressorInputStream;
-import org.apache.commons.compress.compressors.lzma.LZMACompressorInputStream;
-import org.apache.commons.compress.compressors.lzma.LZMACompressorOutputStream;
+import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.apache.commons.compress.utils.InputStreamStatistics;
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.io.build.AbstractStreamBuilder;
 import org.apache.commons.io.input.BoundedInputStream;
 import org.tukaani.xz.LZMA2Options;
 import org.tukaani.xz.SingleXZInputStream;
@@ -44,7 +43,6 @@ import org.tukaani.xz.XZInputStream;
  * XZCompressorInputStream s = XZCompressorInputStream.builder()
  *   .setPath(path)
  *   .setDecompressConcatenated(false)
- *   .setMemoryLimitKiB(-1)
  *   .get();
  * }
  * </pre>
@@ -56,7 +54,13 @@ public class XZCompressorInputStream extends CompressorInputStream implements In
 
     // @formatter:off
     /**
-     * Builds a new {@link LZMACompressorInputStream}.
+     * Builds a new {@link XZCompressorInputStream}.
+     *
+     * <p>
+     * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies when reading blocks and is expressed in kibibytes (KiB). The default is
+     * {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB} (1 GiB) since 1.29.0. Use {@code -1} for no configured limit. Reading throws
+     * {@link MemoryLimitException} if the estimated memory usage exceeds the configured limit.
+     * </p>
      *
      * <p>
      * For example:
@@ -65,26 +69,24 @@ public class XZCompressorInputStream extends CompressorInputStream implements In
      * XZCompressorInputStream s = XZCompressorInputStream.builder()
      *   .setPath(path)
      *   .setDecompressConcatenated(false)
-     *   .setMemoryLimitKiB(-1)
      *   .get();
      * }
      * </pre>
      *
+     * @since 1.28.0
      * @see #get()
      * @see LZMA2Options
-     * @since 1.28.0
      */
     // @formatter:on
-    public static class Builder extends AbstractStreamBuilder<XZCompressorInputStream, Builder> {
+    public static class Builder extends AbstractCompressorBuilder<XZCompressorInputStream, Builder> {
 
-        private int memoryLimitKiB = -1;
         private boolean decompressConcatenated;
 
         /**
          * Constructs a new instance.
          */
         public Builder() {
-            // Default constructor
+            super.setMemoryLimitKiB(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB);
         }
 
         @Override
@@ -105,22 +107,23 @@ public class XZCompressorInputStream extends CompressorInputStream implements In
         }
 
         /**
-         * Sets a working memory threshold in kibibytes (KiB).
+         * {@inheritDoc}
          *
-         * @param memoryLimitKiB The memory limit used when reading blocks. The memory usage limit is expressed in kibibytes (KiB) or {@code -1} to impose no
-         *                       memory usage limit. If the estimated memory limit is exceeded on {@link #read()}, a {@link MemoryLimitException} is thrown.
-         * @return {@code this} instance.
+         * <p>
+         * This override preserves the concrete {@code Builder} return type for binary compatibility.
+         * </p>
          */
+        @Override
         public Builder setMemoryLimitKiB(final int memoryLimitKiB) {
-            this.memoryLimitKiB = memoryLimitKiB;
+            super.setMemoryLimitKiB(memoryLimitKiB);
             return this;
         }
     }
 
     /**
-     * Constructs a new builder of {@link LZMACompressorOutputStream}.
+     * Constructs a new builder of {@link XZCompressorInputStream}.
      *
-     * @return A new builder of {@link LZMACompressorOutputStream}.
+     * @return A new builder of {@link XZCompressorInputStream}.
      * @since 1.28.0
      */
     public static Builder builder() {
@@ -157,14 +160,18 @@ public class XZCompressorInputStream extends CompressorInputStream implements In
     private XZCompressorInputStream(final Builder builder) throws IOException {
         countingStream = BoundedInputStream.builder().setInputStream(builder.getInputStream()).get();
         if (builder.decompressConcatenated) {
-            in = new XZInputStream(countingStream, builder.memoryLimitKiB);
+            in = new XZInputStream(countingStream, builder.getMemoryLimitKiB());
         } else {
-            in = new SingleXZInputStream(countingStream, builder.memoryLimitKiB);
+            in = new SingleXZInputStream(countingStream, builder.getMemoryLimitKiB());
         }
     }
 
     /**
      * Creates a new input stream that decompresses XZ-compressed data from the specified input stream. This doesn't support concatenated .xz files.
+     *
+     * <p>
+     * Since 1.29.0, uses {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB}. Use {@link #builder()} to configure a different limit.
+     * </p>
      *
      * @param inputStream where to read the compressed data.
      * @throws IOException if the input is not in the .xz format, the input is corrupt or truncated, the .xz headers specify options that are not supported by
@@ -176,6 +183,10 @@ public class XZCompressorInputStream extends CompressorInputStream implements In
 
     /**
      * Creates a new input stream that decompresses XZ-compressed data from the specified input stream.
+     *
+     * <p>
+     * Since 1.29.0, uses {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB}. Use {@link #builder()} to configure a different limit.
+     * </p>
      *
      * @param inputStream            where to read the compressed data.
      * @param decompressConcatenated if true, decompress until the end of the input; if false, stop after the first .xz stream and leave the input position to

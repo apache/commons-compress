@@ -35,6 +35,7 @@ import org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStre
 import org.apache.commons.compress.compressors.zstandard.ZstdCompressorOutputStream;
 import org.apache.commons.compress.compressors.zstandard.ZstdUtils;
 import org.apache.commons.io.IOUtils;
+import org.apache.commons.io.output.CloseShieldOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -51,10 +52,14 @@ class ZipCompressMethodZstdTest extends AbstractTest {
      * @throws IOException throws the exception which could be got from from IOUtils.copyLarge() or ZstdCompressorOutputStream constructor
      */
     private static void compress(final InputStream input, final OutputStream output) throws IOException {
-        @SuppressWarnings("resource")
-        final ZstdCompressorOutputStream outputStream = new ZstdCompressorOutputStream(output, DEFAULT_LEVEL, true);
-        IOUtils.copyLarge(input, outputStream);
-        outputStream.flush();
+        try (ZstdCompressorOutputStream outputStream = ZstdCompressorOutputStream.builder()
+                .setOutputStream(CloseShieldOutputStream.wrap(output))
+                .setLevel(DEFAULT_LEVEL)
+                .setCloseFrameOnFlush(true)
+                .get()) {
+            IOUtils.copyLarge(input, outputStream);
+            outputStream.flush();
+        }
     }
 
     @Test

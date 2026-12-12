@@ -242,9 +242,10 @@ public class IcTuple {
         // If we get to this point, nameComponents.length must be >=2
         final int lastPosition = nameComponents.length - 1;
         cachedSimpleClassName = nameComponents[lastPosition];
-        cachedOuterClassString = "";
+        // Avoid copying the growing outer name for every component.
+        final StringBuilder outerClassBuilder = new StringBuilder();
         for (int index = 0; index < lastPosition; index++) {
-            cachedOuterClassString += nameComponents[index];
+            outerClassBuilder.append(nameComponents[index]);
             if (isAllDigits(nameComponents[index])) {
                 member = false;
             }
@@ -252,9 +253,10 @@ public class IcTuple {
                 // TODO: might need more logic to handle
                 // classes with separators of non-$ characters
                 // (ie Foo#Bar)
-                cachedOuterClassString += '$';
+                outerClassBuilder.append('$');
             }
         }
+        cachedOuterClassString = outerClassBuilder.toString();
         // TODO: these two blocks are the same as blocks
         // above. Can we eliminate some by reworking the logic?
         if (!predictSimple) {
@@ -278,7 +280,11 @@ public class IcTuple {
     }
 
     /**
-     * Break the receiver into components at $ boundaries.
+     * Splits the class name at characters less than or equal to {@code '$'}.
+     *
+     * <p>
+     * Leading, consecutive, and trailing separators produce empty components. An empty class name produces an empty array.
+     * </p>
      *
      * @param className The class name to break.
      * @return array of class name components.

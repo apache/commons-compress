@@ -44,7 +44,7 @@ import java.util.BitSet;
 import java.util.Collections;
 import java.util.Date;
 import java.util.EnumSet;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -128,8 +128,14 @@ public class SevenZOutputFile implements Closeable {
     private CountingOutputStream currentOutputStream;
     private CountingOutputStream[] additionalCountingStreams;
     private Iterable<? extends SevenZMethodConfiguration> contentMethods = Collections.singletonList(new SevenZMethodConfiguration(SevenZMethod.LZMA2));
-    private final Map<SevenZArchiveEntry, long[]> additionalSizes = new HashMap<>();
+    private final Map<SevenZArchiveEntry, long[]> additionalSizes = new IdentityHashMap<>();
     private AES256Options aes256Options;
+
+    /**
+     * Stores each entry's encryption options until its folder header is written. Entry identity keeps the IV stable when entry metadata changes and keeps
+     * distinct entries separate even when they compare equal.
+     */
+    private final Map<SevenZArchiveEntry, AES256Options> entryAes256Options = new IdentityHashMap<>();
 
     /**
      * Opens file to write a 7z archive to.
@@ -338,9 +344,15 @@ public class SevenZOutputFile implements Closeable {
         final Iterable<? extends SevenZMethodConfiguration> ms = entry.getContentMethods();
         Iterable<? extends SevenZMethodConfiguration> iter = ms == null ? contentMethods : ms;
         if (aes256Options != null) {
-            // prepend encryption
+            AES256Options entryOptions = entryAes256Options.get(entry);
+            if (entryOptions == null) {
+                // Use the initial random IV for the first stream, then generate a fresh IV for each subsequent stream.
+                entryOptions = entryAes256Options.isEmpty() ? aes256Options : aes256Options.withFreshIv();
+                entryAes256Options.put(entry, entryOptions);
+            }
+            // The encoder and the folder header must use the same IV.
             iter = Stream
-                    .concat(Stream.of(new SevenZMethodConfiguration(SevenZMethod.AES256SHA256, aes256Options)), StreamSupport.stream(iter.spliterator(), false))
+                    .concat(Stream.of(new SevenZMethodConfiguration(SevenZMethod.AES256SHA256, entryOptions)), StreamSupport.stream(iter.spliterator(), false))
                     .collect(Collectors.toList());
         }
         return iter;

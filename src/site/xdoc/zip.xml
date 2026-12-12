@@ -92,6 +92,37 @@
           first and provide correct and complete information on any
           ZIP archive.</p>
 
+        <p>The readers can also resolve different names for the same
+          entry. <code>ZipArchiveInputStream</code> reads names and
+          encoding information from local file headers, while
+          <code>ZipFile</code> reads names and encoding flags from the
+          central directory and can also use local extra fields.
+          Even when the raw filename bytes match, a Unicode path
+          extra field present only in the central directory or different
+          language encoding flags (EFS) can cause different resolved
+          names.</p>
+
+        <p>Since 1.29.0,
+          <code>ZipFile.Builder.setRejectLocalFileHeaderNameDivergence(true)</code>
+          rejects entries whose local header and central directory
+          contain different raw filename bytes. Rejection is disabled
+          by default. This check does not compare encoding flags,
+          Unicode extra fields, or resolved names. The entry method
+          <code>isLocalFileHeaderNameDivergent()</code> reports whether
+          a raw filename mismatch was detected; <code>false</code>
+          does not establish that different readers resolve the same
+          name. Setting <code>ignoreLocalFileHeader</code> to
+          <code>true</code> disables this check.</p>
+
+        <p>Applications that make decisions based on entry names should
+          validate the final <code>ZipArchiveEntry.getName()</code>
+          returned by the reader used to consume the entry. With
+          <code>ZipFile</code>, validate the entry obtained from that
+          instance and pass the same entry to its
+          <code>getInputStream(entry)</code> method. Validating names
+          with one reader and extracting with another does not
+          establish which names will be used during extraction.</p>
+
         <p>ZIP archives know a feature called the data descriptor
           which is a way to store an entry's length after the entry's
           data.  This can only work reliably if the size information

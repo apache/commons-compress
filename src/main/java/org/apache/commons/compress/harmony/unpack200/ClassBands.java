@@ -22,7 +22,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -547,6 +549,7 @@ public class ClassBands extends BandSet {
         int innerClassC2NIndex = 0;
         int versionIndex = 0;
         icLocal = new IcTuple[classCount][];
+        Map<String, IcTuple> icTuplesByClass = null;
         for (int i = 0; i < classCount; i++) {
             final long flag = classFlags[i];
             if (deprecatedLayout.matches(classFlags[i])) {
@@ -614,16 +617,20 @@ public class ClassBands extends BandSet {
                         icTupleN = cpUTF8[icTupleNIndex];
                         innerClassC2NIndex++;
                     } else {
-                        // Get from icBands
-                        final IcBands icBands = segment.getIcBands();
-                        final IcTuple[] icAll = icBands.getIcTuples();
-                        for (final IcTuple element : icAll) {
-                            if (element.getC().equals(icTupleC)) {
-                                icTupleF = element.getF();
-                                icTupleC2 = element.getC2();
-                                icTupleN = element.getN();
-                                break;
+                        if (icTuplesByClass == null) {
+                            // Index raw class names once per read, preserving the first matching tuple.
+                            // thisClassString() can differ from getC() for explicitly named tuples.
+                            final IcTuple[] icAll = segment.getIcBands().getIcTuples();
+                            icTuplesByClass = new HashMap<>(icAll.length);
+                            for (final IcTuple tuple : icAll) {
+                                icTuplesByClass.putIfAbsent(tuple.getC(), tuple);
                             }
+                        }
+                        final IcTuple element = icTuplesByClass.get(icTupleC);
+                        if (element != null) {
+                            icTupleF = element.getF();
+                            icTupleC2 = element.getC2();
+                            icTupleN = element.getN();
                         }
                     }
 

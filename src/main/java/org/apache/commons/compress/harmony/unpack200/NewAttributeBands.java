@@ -524,6 +524,16 @@ public class NewAttributeBands extends BandSet {
 
         private final List<LayoutElement> layoutElements;
 
+        /**
+         * Count band used to compute {@link #offsets}, also identifying when the count element has been read again.
+         */
+        private int[] countBand;
+
+        /**
+         * Sum of the count values preceding each occurrence, followed by the total count of replicated elements.
+         */
+        private int[] offsets;
+
         private Replication(final String tag, final List<LayoutElement> layoutElements) throws Pack200Exception {
             this.countElement = new Integral(tag);
             this.layoutElements = layoutElements;
@@ -550,10 +560,7 @@ public class NewAttributeBands extends BandSet {
             countElement.addToAttribute(index, attribute);
 
             // Add the corresponding array values
-            int offset = 0;
-            for (int i = 0; i < index; i++) {
-                offset += countElement.getValue(i);
-            }
+            final int offset = getOffsets()[index];
             final long numElements = countElement.getValue(index);
             for (int i = offset; i < offset + numElements; i++) {
                 for (final LayoutElement layoutElement : layoutElements) {
@@ -580,13 +587,26 @@ public class NewAttributeBands extends BandSet {
             return layoutElements;
         }
 
+        /**
+         * Gets the offsets for the current count band, computing them once for all occurrences.
+         *
+         * @return The offsets into the replicated bands.
+         */
+        private int[] getOffsets() {
+            if (countBand != countElement.band) {
+                countBand = countElement.band;
+                offsets = new int[countBand.length + 1];
+                for (int i = 0; i < countBand.length; i++) {
+                    offsets[i + 1] = offsets[i] + countBand[i];
+                }
+            }
+            return offsets;
+        }
+
         @Override
         public void readBands(final InputStream in, final int count) throws IOException, Pack200Exception {
             countElement.readBands(in, count);
-            int arrayCount = 0;
-            for (int i = 0; i < count; i++) {
-                arrayCount += countElement.getValue(i);
-            }
+            final int arrayCount = getOffsets()[count];
             for (final LayoutElement layoutElement : layoutElements) {
                 layoutElement.readBands(in, arrayCount);
             }
@@ -601,8 +621,26 @@ public class NewAttributeBands extends BandSet {
         private final Integral unionTag;
         private final List<UnionCase> unionCases;
         private final List<LayoutElement> defaultCaseBody;
-        private int[] caseCounts;
-        private int defaultCount;
+
+        /**
+         * Tag band used to compute the running offsets, also identifying when the tag element has been read again.
+         */
+        private int[] tagBand;
+
+        /**
+         * Number of matches before {@link #tagCursor} for each case, followed by the number of default-case matches.
+         */
+        private int[] caseOffsets;
+
+        /**
+         * Cases used to compute {@link #caseOffsets}, in the same order.
+         */
+        private List<UnionCase> cachedCases;
+
+        /**
+         * Next tag index to include in the running offsets.
+         */
+        private int tagCursor;
 
         /**
          * Constructs a new Union layout element.
@@ -621,39 +659,21 @@ public class NewAttributeBands extends BandSet {
         @Override
         public void addToAttribute(final int n, final NewAttribute attribute) {
             unionTag.addToAttribute(n, attribute);
+            updateOffsets(n);
             int offset = 0;
-            final int[] tagBand = unionTag.band;
             final int tag = unionTag.getValue(n);
             boolean defaultCase = true;
-            for (final UnionCase unionCase : unionCases) {
+            for (int i = 0; i < cachedCases.size(); i++) {
+                final UnionCase unionCase = cachedCases.get(i);
                 if (unionCase.hasTag(tag)) {
                     defaultCase = false;
-                    for (int j = 0; j < n; j++) {
-                        if (unionCase.hasTag(tagBand[j])) {
-                            offset++;
-                        }
-                    }
+                    offset += caseOffsets[i];
                     unionCase.addToAttribute(offset, attribute);
                 }
             }
-            if (defaultCase) {
-                // default case
-                int defaultOffset = 0;
-                for (int j = 0; j < n; j++) {
-                    boolean found = false;
-                    for (final UnionCase unionCase : unionCases) {
-                        if (unionCase.hasTag(tagBand[j])) {
-                            found = true;
-                        }
-                    }
-                    if (!found) {
-                        defaultOffset++;
-                    }
-                }
-                if (defaultCaseBody != null) {
-                    for (final LayoutElement element : defaultCaseBody) {
-                        element.addToAttribute(defaultOffset, attribute);
-                    }
+            if (defaultCase && defaultCaseBody != null) {
+                for (final LayoutElement element : defaultCaseBody) {
+                    element.addToAttribute(caseOffsets[cachedCases.size()], attribute);
                 }
             }
         }
@@ -688,34 +708,47 @@ public class NewAttributeBands extends BandSet {
         @Override
         public void readBands(final InputStream in, final int count) throws IOException, Pack200Exception {
             unionTag.readBands(in, count);
-            final int[] values = unionTag.band;
-            // Count the band size for each union case then read the bands
-            caseCounts = new int[unionCases.size()];
-            for (int i = 0; i < caseCounts.length; i++) {
-                final UnionCase unionCase = unionCases.get(i);
-                for (final int value : values) {
-                    if (unionCase.hasTag(value)) {
-                        caseCounts[i]++;
-                    }
-                }
-                unionCase.readBands(in, caseCounts[i]);
+            updateOffsets(count);
+            for (int i = 0; i < cachedCases.size(); i++) {
+                cachedCases.get(i).readBands(in, caseOffsets[i]);
             }
-            // Count number of default cases then read the default bands
-            for (final int value : values) {
+            if (defaultCaseBody != null) {
+                for (final LayoutElement element : defaultCaseBody) {
+                    element.readBands(in, caseOffsets[cachedCases.size()]);
+                }
+            }
+        }
+
+        /**
+         * Updates the offsets to count the tags before the given index.
+         *
+         * <p>
+         * Nondecreasing occurrence indices scan each preceding tag only once. Repeated indices reuse the offsets; earlier indices or a new tag band restart
+         * the scan. Changes to the case list also restart the scan. This supports reading the tag element directly through {@link #getUnionTag()}.
+         * An index equal to the tag band length computes the total size of each case band.
+         * </p>
+         *
+         * @param index The exclusive end of the tag band prefix to count.
+         */
+        private void updateOffsets(final int index) {
+            if (tagBand != unionTag.band || !unionCases.equals(cachedCases) || index < tagCursor) {
+                tagBand = unionTag.band;
+                cachedCases = new ArrayList<>(unionCases);
+                caseOffsets = new int[cachedCases.size() + 1];
+                tagCursor = 0;
+            }
+            while (tagCursor < index) {
                 boolean found = false;
-                for (final UnionCase unionCase : unionCases) {
-                    if (unionCase.hasTag(value)) {
+                for (int i = 0; i < cachedCases.size(); i++) {
+                    if (cachedCases.get(i).hasTag(tagBand[tagCursor])) {
+                        caseOffsets[i]++;
                         found = true;
                     }
                 }
                 if (!found) {
-                    defaultCount++;
+                    caseOffsets[cachedCases.size()]++;
                 }
-            }
-            if (defaultCaseBody != null) {
-                for (final LayoutElement element : defaultCaseBody) {
-                    element.readBands(in, defaultCount);
-                }
+                tagCursor++;
             }
         }
 

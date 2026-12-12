@@ -73,8 +73,8 @@ public final class Pack200Test extends AbstractTest {
 
     private void jarUnarchiveAll(final boolean useFile, final Pack200Strategy mode) throws Exception {
         final File input = getFile("bla.pack");
-        try (InputStream is = useFile ? new Pack200CompressorInputStream(input, mode)
-                : new Pack200CompressorInputStream(Files.newInputStream(input.toPath()), mode);
+        try (InputStream is = useFile ? Pack200CompressorInputStream.builder().setFile(input).setStrategy(mode).get()
+                : Pack200CompressorInputStream.builder().setInputStream(Files.newInputStream(input.toPath())).setStrategy(mode).get();
                 ArchiveInputStream<?> in = ArchiveStreamFactory.DEFAULT.createArchiveInputStream("jar", is)) {
             in.forEach(entry -> {
                 final File archiveEntry = newTempFile(entry.getName());
@@ -91,7 +91,7 @@ public final class Pack200Test extends AbstractTest {
     private void multiByteReadConsistentlyReturnsMinusOneAtEof(final Pack200Strategy s) throws Exception {
         final File input = getFile("bla.pack");
         final byte[] buf = new byte[2];
-        try (Pack200CompressorInputStream in = new Pack200CompressorInputStream(input, s)) {
+        try (Pack200CompressorInputStream in = Pack200CompressorInputStream.builder().setFile(input).setStrategy(s).get()) {
             IOUtils.toByteArray(in);
             assertEquals(-1, in.read(buf));
             assertEquals(-1, in.read(buf));
@@ -100,7 +100,7 @@ public final class Pack200Test extends AbstractTest {
 
     private void singleByteReadConsistentlyReturnsMinusOneAtEof(final Pack200Strategy s) throws Exception {
         final File input = getFile("bla.pack");
-        try (Pack200CompressorInputStream in = new Pack200CompressorInputStream(input, s)) {
+        try (Pack200CompressorInputStream in = Pack200CompressorInputStream.builder().setFile(input).setStrategy(s).get()) {
             IOUtils.toByteArray(in);
             assertEquals(-1, in.read());
             assertEquals(-1, in.read());
@@ -129,7 +129,7 @@ public final class Pack200Test extends AbstractTest {
     void testInputStreamMethods() throws Exception {
         final Map<String, String> m = new HashMap<>();
         m.put("foo", "bar");
-        try (InputStream is = new Pack200CompressorInputStream(newInputStream("bla.jar"), m)) {
+        try (InputStream is = Pack200CompressorInputStream.builder().setInputStream(newInputStream("bla.jar")).setProperties(m).get()) {
             // packed file is a jar, which is a ZIP, so it starts with
             // a local file header
             assertTrue(is.markSupported());

@@ -132,7 +132,21 @@
        </ul>
      </section>
      <section name="GZIP">
-       <p>We are not aware of any problems.</p>
+       <p>
+         Since 1.29.0, <code>GzipCompressorInputStream</code> limits each
+         file name (FNAME) and comment (FCOMMENT) to 65,535 encoded bytes,
+         excluding the terminating NUL, in every member header. An oversized
+         field causes a <code>CompressorException</code> during construction
+         or when reading a subsequent concatenated member.
+       </p>
+       <p>
+         This is a library limit on buffered metadata, not a gzip format
+         restriction. It applies to builders, constructors, and streams
+         created by <code>CompressorStreamFactory</code>. To read longer
+         fields, use <code>GzipCompressorInputStream.builder().setMaxHeaderStringLength(int)</code>.
+         The output stream does not impose this limit, so writing longer
+         fields also requires configuring the reader accordingly.
+       </p>
      </section>
      <section name="JAR">
        <p>JAR archives are special ZIP archives, all limitations of <a

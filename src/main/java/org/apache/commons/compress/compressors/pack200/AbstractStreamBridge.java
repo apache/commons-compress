@@ -24,6 +24,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
+import org.apache.commons.io.IOUtils;
+
 /**
  * Provides an InputStream to read all data written to this OutputStream.
  *
@@ -66,10 +68,8 @@ abstract class AbstractStreamBridge extends FilterOutputStream {
     void stop() throws IOException {
         close();
         synchronized (inputStreamLock) {
-            if (inputStream != null) {
-                inputStream.close();
-                inputStream = null;
-            }
+            IOUtils.close(inputStream);
+            inputStream = null;
         }
     }
 }

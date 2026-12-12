@@ -21,8 +21,10 @@ package org.apache.commons.compress.harmony.pack200;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -87,15 +89,37 @@ public class CodecEncoding {
      * input stream, which is taken to be the contents of the band_headers byte array. Since the values from this are consumed and not repeated, the input
      * stream should be reused for subsequent encodings. This does not therefore close the input stream.
      *
+     * <p>
+     * Run codecs may be chained through their B codec without a fixed depth limit. As required by the Pack200 specification, a Run codec cannot directly
+     * contain another Run codec as its A codec, and Population codecs cannot be nested, even indirectly.
+     * </p>
+     *
      * @param value        The canonical encoding value
      * @param in           The input stream to read additional byte headers from
      * @param defaultCodec The default codec to use.
-     * @return The corresponding codec, or {@code null} if the default should be used
+     * @return The corresponding codec, or {@code defaultCodec} if the default should be used
      * @throws IOException      if there is a problem reading from the input stream (which in reality, is never, since the band_headers are likely stored in a
      *                          byte array and accessed via a ByteArrayInputStream. However, an EOFException could occur if things go wrong)
-     * @throws Pack200Exception if a Pack200 error occurs.
+     * @throws Pack200Exception if a Pack200 error occurs, including invalid codec nesting.
      */
     public static Codec getCodec(final int value, final InputStream in, final Codec defaultCodec) throws IOException, Pack200Exception {
+        return getCodec(value, in, defaultCodec, true, true);
+    }
+
+    /**
+     * Parses a codec in its grammatical context. Run chains are parsed iteratively; disallowing nested Population codecs bounds the remaining recursion.
+     *
+     * @param value The encoding byte.
+     * @param in The remaining codec headers.
+     * @param defaultCodec The default codec for the band.
+     * @param allowRun Whether this position permits a Run codec.
+     * @param allowPopulation Whether this position is outside a Population codec.
+     * @return The parsed codec.
+     * @throws IOException if a header cannot be read.
+     * @throws Pack200Exception if the specifier is invalid in this context.
+     */
+    private static Codec getCodec(final int value, final InputStream in, final Codec defaultCodec, final boolean allowRun, final boolean allowPopulation)
+            throws IOException, Pack200Exception {
         // Sanity check to make sure that no-one has changed
         // the canonical codecs, which would really cause havoc
         if (canonicalCodec.length != 116) {
@@ -111,52 +135,28 @@ public class CodecEncoding {
             return canonicalCodec[value];
         }
         if (value == 116) {
-            int code = in.read();
-            if (code == -1) {
-                throw new EOFException("End of buffer read whilst trying to decode codec");
-            }
+            int code = readCodecByte(in);
             final int d = code & 0x01;
             final int s = code >> 1 & 0x03;
             final int b = (code >> 3 & 0x07) + 1; // this might result in an invalid
             // number, but it's checked in the
             // Codec constructor
-            code = in.read();
-            if (code == -1) {
-                throw new EOFException("End of buffer read whilst trying to decode codec");
-            }
+            code = readCodecByte(in);
             final int h = code + 1;
             // This handles the special cases for invalid combinations of data.
             return new BHSDCodec(b, h, s, d);
         }
-        if (value >= 117 && value <= 140) { // Run codec
-            final int offset = value - 117;
-            final int kx = offset & 3;
-            final boolean kbflag = (offset >> 2 & 1) == 1;
-            final boolean adef = (offset >> 3 & 1) == 1;
-            final boolean bdef = (offset >> 4 & 1) == 1;
-            // If both A and B use the default encoding, what's the point of
-            // having a run of default values followed by default values
-            if (adef && bdef) {
-                throw new Pack200Exception("ADef and BDef should never both be true");
+        if (value >= 117 && value <= 140) {
+            if (!allowRun) {
+                throw new Pack200Exception("A Run codec cannot directly contain another Run codec as its A codec");
             }
-            final int kb = kbflag ? in.read() : 3;
-            final int k = (kb + 1) * (int) Math.pow(16, kx);
-            final Codec aCodec;
-            final Codec bCodec;
-            if (adef) {
-                aCodec = defaultCodec;
-            } else {
-                aCodec = getCodec(in.read(), in, defaultCodec);
-            }
-            if (bdef) {
-                bCodec = defaultCodec;
-            } else {
-                bCodec = getCodec(in.read(), in, defaultCodec);
-            }
-            return new RunCodec(k, aCodec, bCodec);
+            return getRunCodec(value, in, defaultCodec, allowPopulation);
         }
         if (value < 141 || value > 188) {
             throw new Pack200Exception("Invalid codec encoding byte (%s) found", value);
+        }
+        if (!allowPopulation) {
+            throw new Pack200Exception("Population codecs cannot be nested, even indirectly");
         }
         final int offset = value - 141;
         final boolean fdef = (offset & 1) == 1;
@@ -170,8 +170,8 @@ public class CodecEncoding {
         // which
         // they are read from the stream is important
         if (tdef) {
-            final Codec fCodec = fdef ? defaultCodec : getCodec(in.read(), in, defaultCodec);
-            final Codec uCodec = udef ? defaultCodec : getCodec(in.read(), in, defaultCodec);
+            final Codec fCodec = fdef ? defaultCodec : getCodec(readCodecByte(in), in, defaultCodec, true, false);
+            final Codec uCodec = udef ? defaultCodec : getCodec(readCodecByte(in), in, defaultCodec, true, false);
             // Unfortunately, if tdef, then tCodec depends both on l and
             // also on k, the
             // number of items read from the fCodec. So we don't know in
@@ -179,10 +179,44 @@ public class CodecEncoding {
             // the codec will be.
             return new PopulationCodec(fCodec, l, uCodec);
         }
-        final Codec fCodec = fdef ? defaultCodec : getCodec(in.read(), in, defaultCodec);
-        final Codec tCodec = getCodec(in.read(), in, defaultCodec);
-        final Codec uCodec = udef ? defaultCodec : getCodec(in.read(), in, defaultCodec);
+        final Codec fCodec = fdef ? defaultCodec : getCodec(readCodecByte(in), in, defaultCodec, true, false);
+        final Codec tCodec = getCodec(readCodecByte(in), in, defaultCodec, true, false);
+        final Codec uCodec = udef ? defaultCodec : getCodec(readCodecByte(in), in, defaultCodec, true, false);
         return new PopulationCodec(fCodec, tCodec, uCodec);
+    }
+
+    /**
+     * Parses a chain of Run codecs without recursing through their B codecs.
+     *
+     * @param value The first Run encoding byte.
+     * @param in The remaining codec headers.
+     * @param defaultCodec The default codec for the band.
+     * @param allowPopulation Whether this chain is outside a Population codec.
+     * @return The first codec in the chain.
+     * @throws IOException if a header cannot be read.
+     * @throws Pack200Exception if a codec specifier is invalid.
+     */
+    private static Codec getRunCodec(final int value, final InputStream in, final Codec defaultCodec, final boolean allowPopulation)
+            throws IOException, Pack200Exception {
+        final IntList lengths = new IntList();
+        final List<Codec> aCodecs = new ArrayList<>();
+        int next = value;
+        do {
+            final int offset = next - 117;
+            final int kx = offset & 3;
+            final boolean kbflag = (offset >> 2 & 1) == 1;
+            final boolean adef = (offset >> 3 & 1) == 1;
+            final boolean bdef = (offset >> 4 & 1) == 1;
+            final int kb = kbflag ? readCodecByte(in) : 3;
+            lengths.add((kb + 1) << (4 * kx));
+            aCodecs.add(adef ? defaultCodec : getCodec(readCodecByte(in), in, defaultCodec, false, allowPopulation));
+            next = bdef ? 0 : readCodecByte(in);
+        } while (next >= 117 && next <= 140);
+        Codec codec = getCodec(next, in, defaultCodec, true, allowPopulation);
+        for (int i = aCodecs.size() - 1; i >= 0; i--) {
+            codec = new RunCodec(lengths.get(i), aCodecs.get(i), codec);
+        }
+        return codec;
     }
 
     /**
@@ -309,6 +343,21 @@ public class CodecEncoding {
      */
     public static int getSpecifierForDefaultCodec(final BHSDCodec defaultCodec) {
         return getSpecifier(defaultCodec, null)[0];
+    }
+
+    /**
+     * Reads a required codec header byte.
+     *
+     * @param in The codec headers.
+     * @return The unsigned byte.
+     * @throws IOException if the header is truncated or cannot be read.
+     */
+    private static int readCodecByte(final InputStream in) throws IOException {
+        final int value = in.read();
+        if (value < 0) {
+            throw new EOFException("End of buffer read whilst trying to decode codec");
+        }
+        return value;
     }
 
     /**

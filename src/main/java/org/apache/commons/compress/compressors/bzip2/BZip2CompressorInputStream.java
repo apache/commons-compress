@@ -351,14 +351,11 @@ public class BZip2CompressorInputStream extends CompressorInputStream implements
 
     @Override
     public void close() throws IOException {
-        final BitInputStream inShadow = this.bin;
-        if (inShadow != null) {
-            try {
-                inShadow.close();
-            } finally {
-                this.data = null;
-                this.bin = null;
-            }
+        try {
+            IOUtils.close(this.bin);
+        } finally {
+            this.data = null;
+            this.bin = null;
         }
     }
 

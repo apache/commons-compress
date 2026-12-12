@@ -50,6 +50,7 @@ import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.function.IOStream;
 import org.apache.commons.io.input.BoundedInputStream;
 import org.apache.commons.io.input.ChecksumInputStream;
+import org.apache.commons.lang3.ArrayFill;
 import org.apache.commons.lang3.ArrayUtils;
 
 /**
@@ -82,7 +83,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
         private long numberOfCoders;
         private long numberOfOutStreams;
         private long numberOfInStreams;
-        private long numberOfUnpackSubStreams;
+        private int numberOfUnpackSubStreams;
         private int numberOfFolders;
         private BitSet folderHasCrc;
         private int numberOfEntries;
@@ -101,7 +102,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
             if (numberOfEntriesWithStream > numberOfUnpackSubStreams) {
                 throw new ArchiveException("7z archive doesn't contain enough substreams for entries");
             }
-            MemoryLimitException.checkKiB(bytesToKiB(estimateSizeBytes()), maxMemoryLimitKiB);
+            MemoryLimitException.checkKiB((estimateSizeBytes() + 1023) / 1024, maxMemoryLimitKiB);
         }
 
         private long bindPairSize() {
@@ -141,6 +142,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                     + (numberOfOutStreams - numberOfFolders) * bindPairSize() /* bindPairs in Folder */
                     + 8L * (numberOfInStreams - numberOfOutStreams + numberOfFolders) /* packedStreams in Folder */
                     + 8L * numberOfOutStreams /* unpackSizes in Folder */
+                    + SubStreamsInfo.estimateSizeBytes(numberOfUnpackSubStreams)
                     + numberOfEntries * entrySize() /* files in Archive */
                     + streamMapSize();
             return 2 * lowerBound /* conservative guess */;
@@ -167,6 +169,16 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     /**
      * Builds new instances of {@link SevenZFile}.
      *
+     * <p>
+     * The memory limit applies to archive parsing and LZMA and LZMA2 decoding. Other codecs do not honor this setting. The default is
+     * {@link Integer#MAX_VALUE} kibibytes (KiB). Negative values do not mean no configured limit for this builder.
+     * </p>
+     *
+     * <p>
+     * Archive metadata usage is estimated, including the arrays holding substream sizes, CRCs, and CRC flags. Since 1.29.0, the declared decoded header size
+     * is also checked against the limit before creating its decoders, regardless of the codec. The limit is not an exact bound on total JVM heap usage.
+     * </p>
+     *
      * @since 1.26.0
      */
     public static class Builder extends AbstractArchiveBuilder<SevenZFile, Builder> {
@@ -178,7 +190,6 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
         private String defaultName = DEFAULT_FILE_NAME;
         private String name;
         private byte[] password;
-        private int maxMemoryLimitKiB = MEMORY_LIMIT_KIB;
         private boolean useDefaultNameForUnnamedEntries = USE_DEFAULTNAME_FOR_UNNAMED_ENTRIES;
         private boolean tryToRecoverBrokenArchives = TRY_TO_RECOVER_BROKEN_ARCHIVES;
 
@@ -186,7 +197,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
          * Constructs a new instance.
          */
         public Builder() {
-            // Default constructor
+            super.setMemoryLimitKiB(MEMORY_LIMIT_KIB);
         }
 
         /**
@@ -232,8 +243,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
          * @return {@code this} instance.
          */
         public Builder setMaxMemoryLimitKb(final int maxMemoryLimitKb) {
-            this.maxMemoryLimitKiB = maxMemoryLimitKb * 1000 / 1024;
-            return this;
+            return super.setMemoryLimitKb(maxMemoryLimitKb);
         }
 
         /**
@@ -247,8 +257,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
          * @since 1.28.0
          */
         public Builder setMaxMemoryLimitKiB(final int maxMemoryLimitKiB) {
-            this.maxMemoryLimitKiB = maxMemoryLimitKiB;
-            return this;
+            return super.setMemoryLimitKiB(maxMemoryLimitKiB);
         }
 
         Builder setName(final String name) {
@@ -258,7 +267,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
 
         Builder setOptions(final SevenZFileOptions options) {
             Objects.requireNonNull(options, "options");
-            this.maxMemoryLimitKiB = options.getMaxMemoryLimitInKb();
+            super.setMemoryLimitKiB(options.getMaxMemoryLimitInKb());
             this.useDefaultNameForUnnamedEntries = options.getUseDefaultNameForUnnamedEntries();
             this.tryToRecoverBrokenArchives = options.getTryToRecoverBrokenArchives();
             return this;
@@ -615,6 +624,10 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     private int currentFolderIndex = -1;
     private InputStream currentFolderInputStream;
     private byte[] password;
+    /**
+     * Derived keys shared by this archive's encrypted header and entries.
+     */
+    private final AES256SHA256KeyCache keyCache;
     private long compressedBytesReadFromCurrentEntry;
     private long uncompressedBytesReadFromCurrentEntry;
     private final ArrayList<InputStream> deferredBlockStreams = new ArrayList<>();
@@ -626,18 +639,36 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     private final int maxEntryNameLength;
 
     private SevenZFile(final Builder builder) throws IOException {
-        this.channel = builder.getChannel(SeekableByteChannel.class);
+        this(builder, new AES256SHA256KeyCache());
+    }
+
+    /**
+     * Opens an archive with an empty key cache whose ownership transfers to this archive.
+     *
+     * @param builder the source and decoding options.
+     * @param keyCache the cache shared by header and entry decoding and closed with this archive.
+     * @throws IOException if opening or reading the archive fails.
+     */
+    SevenZFile(final Builder builder, final AES256SHA256KeyCache keyCache) throws IOException {
+        this.keyCache = keyCache;
         try {
-            this.fileName = builder.getName();
-            this.maxEntryNameLength = builder.getMaxEntryNameLength();
-            this.maxMemoryLimitKiB = builder.maxMemoryLimitKiB;
-            this.useDefaultNameForUnnamedEntries = builder.useDefaultNameForUnnamedEntries;
-            this.tryToRecoverBrokenArchives = builder.tryToRecoverBrokenArchives;
-            final byte[] password = builder.password;
-            archive = readHeaders(password);
-            this.password = password != null ? Arrays.copyOf(password, password.length) : null;
-        } catch (final ArithmeticException | IllegalArgumentException e) {
-            throw IOUtils.closeQuietlySuppress(channel, new ArchiveException(e));
+            this.channel = builder.getChannel(SeekableByteChannel.class);
+            try {
+                this.fileName = builder.getName();
+                this.maxEntryNameLength = builder.getMaxEntryNameLength();
+                this.maxMemoryLimitKiB = builder.getMemoryLimitKiB();
+                this.useDefaultNameForUnnamedEntries = builder.useDefaultNameForUnnamedEntries;
+                this.tryToRecoverBrokenArchives = builder.tryToRecoverBrokenArchives;
+                final byte[] password = builder.password;
+                this.password = password != null ? Arrays.copyOf(password, password.length) : null;
+                archive = readHeaders(this.password);
+            } catch (final ArithmeticException | IllegalArgumentException e) {
+                // Preserve the channel provider's exception types by translating only failures after opening the source.
+                throw new ArchiveException(e);
+            }
+        } catch (final IOException | RuntimeException | Error e) {
+            IOUtils.closeQuietlySuppress(this::closeResources, e);
+            throw e;
         }
     }
 
@@ -927,7 +958,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                 throw new ArchiveException("Multi input/output stream coders are not yet supported");
             }
             final SevenZMethod method = SevenZMethod.byId(coder.decompressionMethodId);
-            inputStreamStack = Coders.addDecoder(fileName, inputStreamStack, folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB);
+            inputStreamStack = Coders.addDecoder(fileName, inputStreamStack, folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB, keyCache);
             methods.addFirst(new SevenZMethodConfiguration(method, Coders.findByMethod(method).getOptionsFromCoder(coder, inputStreamStack)));
         }
         entry.setContentMethods(methods);
@@ -1075,16 +1106,22 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
      */
     @Override
     public void close() throws IOException {
-        if (channel != null) {
-            try {
-                channel.close();
-            } finally {
-                channel = null;
-                if (password != null) {
-                    Arrays.fill(password, (byte) 0);
-                }
-                password = null;
-            }
+        closeResources();
+    }
+
+    /**
+     * Closes the channel and clears owned key material, including when construction fails.
+     *
+     * @throws IOException if closing the channel fails.
+     */
+    private void closeResources() throws IOException {
+        try {
+            IOUtils.close(channel);
+        } finally {
+            channel = null;
+            ArrayFill.clear(password);
+            password = null;
+            keyCache.close();
         }
     }
 
@@ -1412,6 +1449,9 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
         }
         // FIXME: merge with buildDecodingStream()/buildDecoderStack() at some stage?
         final Folder folder = archive.folders[0];
+        final int unpackSize = toNonNegativeInt("header", folder.getUnpackSize());
+        // Check the decoded header size, rounded up to KiB, before allocating decoder buffers.
+        MemoryLimitException.checkKiB((unpackSize + 1023L) / 1024, maxMemoryLimitKiB);
         final int firstPackStreamIndex = 0;
         final long folderOffset = SIGNATURE_HEADER_SIZE + archive.packPos;
         channel.position(folderOffset);
@@ -1421,7 +1461,7 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                 throw new ArchiveException("Multi input/output stream coders are not yet supported");
             }
             inputStreamStack = Coders.addDecoder(fileName, inputStreamStack, // NOSONAR
-                    folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB);
+                    folder.getUnpackSizeForCoder(coder), coder, password, maxMemoryLimitKiB, keyCache);
         }
         if (folder.hasCrc) {
             // @formatter:off
@@ -1433,7 +1473,6 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
                     .get();
             // @formatter:on
         }
-        final int unpackSize = toNonNegativeInt("header", folder.getUnpackSize());
         final byte[] nextHeader = org.apache.commons.compress.utils.IOUtils.readRange(inputStreamStack, unpackSize);
         if (nextHeader.length < unpackSize) {
             throw new ArchiveException("Premature end of stream");
@@ -1919,10 +1958,8 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
      */
     private void reopenFolderInputStream(final int folderIndex, final SevenZArchiveEntry file) throws IOException {
         deferredBlockStreams.clear();
-        if (currentFolderInputStream != null) {
-            currentFolderInputStream.close();
-            currentFolderInputStream = null;
-        }
+        IOUtils.close(currentFolderInputStream);
+        currentFolderInputStream = null;
         final Folder folder = archive.folders[folderIndex];
         final int firstPackStreamIndex = archive.streamMap.folderFirstPackStreamIndex[folderIndex];
         final long folderOffset = SIGNATURE_HEADER_SIZE + archive.packPos + archive.streamMap.packStreamOffsets[firstPackStreamIndex];
@@ -2175,17 +2212,24 @@ public class SevenZFile implements ArchiveFile<SevenZArchiveEntry> {
     private void sanityCheckSubStreamsInfo(final ByteBuffer header, final ArchiveStatistics stats) throws IOException {
         int nid = getUnsignedByte(header);
         final List<Integer> numUnpackSubStreamsPerFolder = new LinkedList<>();
+        long numUnpackSizes = 0;
         if (nid == NID.kNumUnpackStream) {
+            stats.numberOfUnpackSubStreams = 0;
             for (int i = 0; i < stats.numberOfFolders; i++) {
-                numUnpackSubStreamsPerFolder.add(readUint64ToIntExact(header, "numStreams"));
+                final int numStreams = readUint64ToIntExact(header, "numStreams");
+                numUnpackSubStreamsPerFolder.add(numStreams);
+                stats.numberOfUnpackSubStreams = accumulate(stats.numberOfUnpackSubStreams, numStreams, "totalUnpackStreams");
+                numUnpackSizes += Math.max(0, numStreams - 1);
             }
-            stats.numberOfUnpackSubStreams = numUnpackSubStreamsPerFolder.stream().mapToLong(Integer::longValue).sum();
             nid = getUnsignedByte(header);
         } else {
             stats.numberOfUnpackSubStreams = stats.numberOfFolders;
         }
-        toNonNegativeInt("totalUnpackStreams", stats.numberOfUnpackSubStreams);
+        if (numUnpackSizes > 0 && nid != NID.kSize) {
+            throw new ArchiveException("7z archive: Missing substream sizes");
+        }
         if (nid == NID.kSize) {
+            ensureRemaining(header, MIN_UINT64_BYTES * numUnpackSizes);
             for (final int numUnpackSubStreams : numUnpackSubStreamsPerFolder) {
                 if (numUnpackSubStreams == 0) {
                     continue;

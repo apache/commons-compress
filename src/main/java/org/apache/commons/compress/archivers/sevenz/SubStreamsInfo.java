@@ -21,12 +21,22 @@ package org.apache.commons.compress.archivers.sevenz;
 
 import java.util.BitSet;
 
-import org.apache.commons.compress.archivers.ArchiveException;
+import org.apache.commons.compress.MemoryLimitException;
 
 /**
  * Properties for non-empty files.
  */
 final class SubStreamsInfo {
+
+    /**
+     * Estimates the array storage for the substream sizes, CRCs, and CRC flags, excluding object headers and alignment.
+     *
+     * @param totalUnpackStreams the non-negative number of substreams.
+     * @return the estimated storage in bytes.
+     */
+    static long estimateSizeBytes(final int totalUnpackStreams) {
+        return 2L * Long.BYTES * totalUnpackStreams + Long.BYTES * ((totalUnpackStreams + 63L) / 64);
+    }
 
     /**
      * Unpacked size of each unpacked stream.
@@ -43,21 +53,18 @@ final class SubStreamsInfo {
      */
     final long[] crcs;
 
-    SubStreamsInfo(final int totalUnpackStreams, final int maxMemoryLimitKiB) throws ArchiveException {
-        long alloc;
-        try {
-            // 2 long arrays, just count the longs
-            alloc = Math.multiplyExact(totalUnpackStreams, Long.BYTES * 2);
-            // one BitSet [boolean, long[], int]. just count the long array
-            final int sizeOfBitSet = Math.multiplyExact(Long.BYTES, (totalUnpackStreams - 1 >> 6) + 1);
-            alloc = Math.addExact(alloc, Math.multiplyExact(totalUnpackStreams, sizeOfBitSet));
-        } catch (final ArithmeticException e) {
-            throw new ArchiveException("Cannot create allocation request for a SubStreamsInfo of totalUnpackStreams %,d, maxMemoryLimitKiB %,d: %s",
-                    totalUnpackStreams, maxMemoryLimitKiB, e);
+    /**
+     * Allocates substream metadata after checking its estimated array storage against the configured memory limit.
+     *
+     * @param totalUnpackStreams the non-negative number of substreams.
+     * @param maxMemoryLimitKiB  the maximum estimated storage in kibibytes.
+     * @throws MemoryLimitException if the estimated storage exceeds the configured limit.
+     */
+    SubStreamsInfo(final int totalUnpackStreams, final int maxMemoryLimitKiB) throws MemoryLimitException {
+        final long memoryNeededKiB = (estimateSizeBytes(totalUnpackStreams) + 1023) / 1024;
+        if (memoryNeededKiB > maxMemoryLimitKiB) {
+            throw new MemoryLimitException(memoryNeededKiB, maxMemoryLimitKiB);
         }
-        // Avoid false positives.
-        // Not a reliable check in old VMs or in low memory VMs.
-        // MemoryLimitException.checkKiB(SevenZFile.bytesToKiB(alloc), maxMemoryLimitKiB);
         this.hasCrc = new BitSet(totalUnpackStreams);
         this.crcs = new long[totalUnpackStreams];
         this.unpackSizes = new long[totalUnpackStreams];

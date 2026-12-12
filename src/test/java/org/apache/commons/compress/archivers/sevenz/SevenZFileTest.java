@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +78,23 @@ class SevenZFileTest extends AbstractArchiveFileTest<SevenZArchiveEntry> {
 
     private static boolean isStrongCryptoAvailable() throws NoSuchAlgorithmException {
         return Cipher.getMaxAllowedKeyLength("AES/ECB/PKCS5Padding") >= 256;
+    }
+
+    private static Arguments memoryLimitSetter(final int expectedKiB, final Function<SevenZFile.Builder, SevenZFile.Builder> setter) {
+        return Arguments.of(expectedKiB, setter);
+    }
+
+    static Stream<Arguments> memoryLimitSetters() {
+        return Stream.of(
+                memoryLimitSetter(0, builder -> builder.setMaxMemoryLimitKb(1)),
+                memoryLimitSetter(1, builder -> builder.setMaxMemoryLimitKiB(1)),
+                memoryLimitSetter(0, builder -> builder.setMemoryLimitKb(1)),
+                memoryLimitSetter(1, builder -> builder.setMemoryLimitKiB(1)),
+                memoryLimitSetter(1, builder -> builder.setMaxMemoryLimitKiB(Integer.MAX_VALUE).setMemoryLimitKiB(1)),
+                memoryLimitSetter(1, builder -> builder.setMemoryLimitKiB(Integer.MAX_VALUE).setMaxMemoryLimitKiB(1)),
+                memoryLimitSetter(-1, builder -> builder.setMaxMemoryLimitKiB(-1)),
+                memoryLimitSetter(-1, builder -> builder.setMemoryLimitKiB(-1)),
+                memoryLimitSetter(0, builder -> builder.setMaxMemoryLimitKb(-1)));
     }
 
     static Stream<Consumer<ByteBuffer>> testReadFolder_Unsupported() {
@@ -639,17 +657,40 @@ class SevenZFileTest extends AbstractArchiveFileTest<SevenZArchiveEntry> {
     }
 
     @Test
-    void testLimitExtractionMemory() {
-        assertThrows(MemoryLimitException.class, () -> {
-            try (SevenZFile sevenZFile = SevenZFile.builder().setFile(getFile("bla.7z")).setMaxMemoryLimitKb(1).get()) {
-                // Do nothing. Exception should be thrown
+    void testLargeMemoryLimitInKilobytes() throws IOException {
+        final SevenZFile.Builder builder = SevenZFile.builder().setMaxMemoryLimitKb(Integer.MAX_VALUE).setFile(getFile("bla.7z"));
+        assertEquals(2_097_151_999, builder.getMemoryLimitKiB());
+        try (SevenZFile sevenZFile = builder.get()) {
+            assertNotNull(sevenZFile.getNextEntry());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("memoryLimitSetters")
+    void testLimitExtractionMemory(final int expectedKiB, final Function<SevenZFile.Builder, SevenZFile.Builder> setter) throws IOException {
+        final SevenZFile.Builder builder = SevenZFile.builder().setFile(getFile("bla.7z"));
+        assertSame(builder, setter.apply(builder));
+        assertEquals(expectedKiB, builder.getMemoryLimitKiB());
+        final MemoryLimitException exception = assertThrows(MemoryLimitException.class, () -> {
+            try (SevenZFile sevenZFile = builder.get()) {
+                // Do nothing. Exception should be thrown.
             }
         });
-        assertThrows(MemoryLimitException.class, () -> {
-            try (SevenZFile sevenZFile = SevenZFile.builder().setFile(getFile("bla.7z")).setMaxMemoryLimitKiB(1).get()) {
-                // Do nothing. Exception should be thrown
-            }
-        });
+        assertEquals(expectedKiB, exception.getMemoryLimitInKiBLong());
+    }
+
+    @Test
+    void testMemoryLimitDefaultAndReset() throws IOException {
+        final SevenZFile.Builder builder = SevenZFile.builder();
+        assertEquals(Integer.MAX_VALUE, builder.getMemoryLimitKiB());
+        assertSame(builder, builder.setMemoryLimitKiB(1).setMaxMemoryLimitKiB(Integer.MAX_VALUE));
+        try (SevenZFile sevenZFile = builder.setFile(getFile("bla.7z")).get()) {
+            assertNotNull(sevenZFile.getNextEntry());
+        }
+        assertSame(builder, builder.setMaxMemoryLimitKiB(1).setMemoryLimitKiB(Integer.MAX_VALUE));
+        try (SevenZFile sevenZFile = builder.get()) {
+            assertNotNull(sevenZFile.getNextEntry());
+        }
     }
 
     @Test

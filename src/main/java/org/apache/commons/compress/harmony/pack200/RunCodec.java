@@ -26,6 +26,10 @@ import java.util.Arrays;
  * A run codec is a grouping of two nested codecs; K values are decoded from the first codec, and the remaining codes are decoded from the remaining codec. Note
  * that since this codec maintains state, the instances are not reusable.
  *
+ * <p>
+ * Chains of Run codecs in the remaining (B) codec are decoded iteratively. Each run must leave at least one value for its remaining codec.
+ * </p>
+ *
  * @see <a href="https://docs.oracle.com/en/java/javase/13/docs/specs/pack-spec.html">Pack200: A Packed Class Deployment Format For Java Applications</a>
  */
 public class RunCodec extends Codec {
@@ -36,12 +40,17 @@ public class RunCodec extends Codec {
     private int last;
 
     /**
+     * The unexhausted part of the B codec chain when decoding individual values.
+     */
+    private Codec currentBCodec;
+
+    /**
      * Constructs a new RunCodec.
      *
      * @param k The number of values.
      * @param aCodec The A codec.
      * @param bCodec The B codec.
-     * @throws Pack200Exception if k is negative or codecs are null.
+     * @throws Pack200Exception if k is not positive or codecs are null.
      */
     public RunCodec(final int k, final Codec aCodec, final Codec bCodec) throws Pack200Exception {
         if (k <= 0) {
@@ -50,6 +59,7 @@ public class RunCodec extends Codec {
         this.k = k;
         this.aCodec = Pack200Exception.requireNonNull(aCodec, "aCodec");
         this.bCodec = Pack200Exception.requireNonNull(bCodec, "bCodec");
+        currentBCodec = bCodec;
     }
 
     @Override
@@ -64,20 +74,58 @@ public class RunCodec extends Codec {
             this.last = k == 0 ? 0 : value;
             return normalize(value, aCodec);
         }
-        this.last = bCodec.decode(in, this.last);
-        return normalize(this.last, bCodec);
+        // Skip exhausted runs once, retaining the delta state at the start of the next run.
+        // Leave subclasses to their own decode implementation.
+        while (currentBCodec.getClass() == RunCodec.class && ((RunCodec) currentBCodec).k <= 0) {
+            final RunCodec run = (RunCodec) currentBCodec;
+            this.last = run.last;
+            currentBCodec = run.currentBCodec;
+        }
+        this.last = currentBCodec.decode(in, this.last);
+        return normalize(this.last, currentBCodec);
     }
 
     @Override
     public int[] decodeInts(final int n, final InputStream in) throws IOException, Pack200Exception {
-        final int[] aValues = aCodec.decodeInts(k, in);
-        normalize(aValues, aCodec);
-        final int[] bValues = bCodec.decodeInts(n - k, in);
-        normalize(bValues, bCodec);
+        if (n < 0) {
+            throw new Pack200Exception("Cannot decode a negative number of values: %,d", n);
+        }
         final int[] band = new int[Pack200Exception.checkIntArray(check(n, in))];
-        System.arraycopy(aValues, 0, band, 0, k);
-        System.arraycopy(bValues, 0, band, k, n - k);
-        lastBandLength = aCodec.lastBandLength + bCodec.lastBandLength;
+        int offset = 0;
+        int bandLength = 0;
+        RunCodec run = this;
+        while (true) {
+            if (run.k <= 0 || run.k >= n - offset) {
+                throw new Pack200Exception("Run length %,d must be positive and less than the remaining band length %,d", run.k, n - offset);
+            }
+            final int[] aValues = run.aCodec.decodeInts(run.k, in);
+            normalize(aValues, run.aCodec);
+            System.arraycopy(aValues, 0, band, offset, run.k);
+            offset += run.k;
+            // Save each run's contribution before another run can reuse the same BHSD codec.
+            run.lastBandLength = run.aCodec.lastBandLength;
+            bandLength += run.lastBandLength;
+            if (run.bCodec.getClass() == RunCodec.class) {
+                run = (RunCodec) run.bCodec;
+            } else {
+                final int[] bValues = run.bCodec.decodeInts(n - offset, in);
+                normalize(bValues, run.bCodec);
+                System.arraycopy(bValues, 0, band, offset, n - offset);
+                bandLength += run.bCodec.lastBandLength;
+                break;
+            }
+        }
+        // Restore the byte count for every suffix without allocating or copying a suffix-sized array per run.
+        run = this;
+        while (true) {
+            final int aLength = run.lastBandLength;
+            run.lastBandLength = bandLength;
+            bandLength -= aLength;
+            if (run.bCodec.getClass() != RunCodec.class) {
+                break;
+            }
+            run = (RunCodec) run.bCodec;
+        }
         return band;
     }
 
@@ -118,18 +166,9 @@ public class RunCodec extends Codec {
         return k;
     }
 
-    private int normalize(int value, final Codec codecUsed) throws Pack200Exception {
+    private int normalize(final int value, final Codec codecUsed) throws Pack200Exception {
         if (codecUsed instanceof BHSDCodec) {
-            final BHSDCodec bhsd = (BHSDCodec) codecUsed;
-            if (bhsd.isDelta()) {
-                final long cardinality = bhsd.cardinality();
-                while (value > bhsd.largest()) {
-                    value -= cardinality;
-                }
-                while (value < bhsd.smallest()) {
-                    value = Pack200Exception.addExact(value, cardinality);
-                }
-            }
+            return ((BHSDCodec) codecUsed).normalize(value);
         }
         return value;
     }
@@ -138,14 +177,8 @@ public class RunCodec extends Codec {
         if (codecUsed instanceof BHSDCodec) {
             final BHSDCodec bhsd = (BHSDCodec) codecUsed;
             if (bhsd.isDelta()) {
-                final long cardinality = bhsd.cardinality();
                 for (int i = 0; i < band.length; i++) {
-                    while (band[i] > bhsd.largest()) {
-                        band[i] -= cardinality;
-                    }
-                    while (band[i] < bhsd.smallest()) {
-                        band[i] = Pack200Exception.addExact(band[i], cardinality);
-                    }
+                    band[i] = bhsd.normalize(band[i]);
                 }
             }
         } else if (codecUsed instanceof PopulationCodec) {
@@ -158,13 +191,7 @@ public class RunCodec extends Codec {
                 if (theCodec instanceof BHSDCodec) {
                     final BHSDCodec bhsd = (BHSDCodec) theCodec;
                     if (bhsd.isDelta()) {
-                        final long cardinality = bhsd.cardinality();
-                        while (band[i] > bhsd.largest()) {
-                            band[i] -= cardinality;
-                        }
-                        while (band[i] < bhsd.smallest()) {
-                            band[i] = Pack200Exception.addExact(band[i], cardinality);
-                        }
+                        band[i] = bhsd.normalize(band[i]);
                     }
                 }
             }

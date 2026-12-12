@@ -18,6 +18,7 @@
  */
 package org.apache.commons.compress.compressors.z;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -33,9 +34,12 @@ import java.util.stream.Stream;
 
 import org.apache.commons.compress.AbstractTest;
 import org.apache.commons.compress.CompressException;
+import org.apache.commons.compress.MemoryLimitException;
 import org.apache.commons.compress.compressors.CompressorException;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests for class {@link ZCompressorInputStream}.
@@ -73,6 +77,45 @@ class ZCompressorInputStreamTest {
             bytes[2] = (byte) i;
             assertThrows(CompressException.class, () -> new ZCompressorInputStream(new ByteArrayInputStream(bytes), 1024 * 1024), () -> "value=" + i);
         }));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0, 8, 17 })
+    void testUnsupportedCodeSizes(final int codeSize) {
+        // Even if validation regresses, the largest table here is only 768 KiB.
+        for (final int blockMode : new int[] { 0, 0x80 }) {
+            final byte[] header = { 0x1f, (byte) 0x9d, (byte) (blockMode | codeSize) };
+            for (final int limit : new int[] { -1, 0, Integer.MAX_VALUE }) {
+                assertThrows(CompressorException.class, () -> new ZCompressorInputStream(new ByteArrayInputStream(header), limit));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 9, 16 })
+    void testSupportedCodeSizesAndMemoryLimit(final int codeSize) throws IOException {
+        final int requiredKiB = (1 << codeSize) * 6 / 1024;
+        for (final int blockMode : new int[] { 0, 0x80 }) {
+            final byte[] header = { 0x1f, (byte) 0x9d, (byte) (blockMode | codeSize) };
+            final MemoryLimitException exception = assertThrows(MemoryLimitException.class,
+                    () -> new ZCompressorInputStream(new ByteArrayInputStream(header), requiredKiB - 1));
+            assertEquals(requiredKiB, exception.getMemoryNeededInKb());
+            assertEquals(requiredKiB - 1, exception.getMemoryLimitInKb());
+            for (final int limit : new int[] { -1, -2, requiredKiB, Integer.MAX_VALUE }) {
+                try (InputStream input = new ZCompressorInputStream(new ByteArrayInputStream(header), limit)) {
+                    assertEquals(-1, input.read());
+                }
+            }
+        }
+    }
+
+    @Test
+    void testUnlimitedDecompression() throws IOException {
+        final byte[] packed = AbstractTest.readAllBytes("bla.tar.Z");
+        try (InputStream defaults = new ZCompressorInputStream(new ByteArrayInputStream(packed));
+                InputStream unlimited = new ZCompressorInputStream(new ByteArrayInputStream(packed), -1)) {
+            assertArrayEquals(IOUtils.toByteArray(defaults), IOUtils.toByteArray(unlimited));
+        }
     }
 
     @Test

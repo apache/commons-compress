@@ -37,6 +37,27 @@ public abstract class VariableInstructionForm extends ByteCodeForm {
     }
 
     /**
+     * Writes a four-byte operand into the next available placeholder at or after the given position.
+     *
+     * @param operand value to write.
+     * @param rewrite array to write into.
+     * @param startPosition non-negative position at which to start searching for four consecutive {@code -1} values.
+     * @return the position immediately after the written operand.
+     * @throws IllegalArgumentException if no four-byte placeholder is available at or after {@code startPosition}.
+     */
+    int setNextRewrite4Bytes(final int operand, final int[] rewrite, final int startPosition) {
+        int firstOperandPosition = -1;
+        for (int index = startPosition; index < rewrite.length - 3; index++) {
+            if (rewrite[index] == -1 && rewrite[index + 1] == -1 && rewrite[index + 2] == -1 && rewrite[index + 3] == -1) {
+                firstOperandPosition = index;
+                break;
+            }
+        }
+        setRewrite4Bytes(operand, firstOperandPosition, rewrite);
+        return firstOperandPosition + 4;
+    }
+
+    /**
      * This method writes operand directly into the rewrite array at index position specified.
      *
      * @param operand     value to write
@@ -91,15 +112,6 @@ public abstract class VariableInstructionForm extends ByteCodeForm {
      * @param rewrite int[] bytes to rewrite
      */
     public void setRewrite4Bytes(final int operand, final int[] rewrite) {
-        int firstOperandPosition = -1;
-
-        // Find the first -1 in the rewrite array
-        for (int index = 0; index < rewrite.length - 3; index++) {
-            if (rewrite[index] == -1 && rewrite[index + 1] == -1 && rewrite[index + 2] == -1 && rewrite[index + 3] == -1) {
-                firstOperandPosition = index;
-                break;
-            }
-        }
-        setRewrite4Bytes(operand, firstOperandPosition, rewrite);
+        setNextRewrite4Bytes(operand, rewrite, 0);
     }
 }

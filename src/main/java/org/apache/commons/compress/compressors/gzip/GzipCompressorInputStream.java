@@ -64,6 +64,13 @@ import org.apache.commons.io.input.BoundedInputStream;
  * {@link IOException} is thrown. The data read from a stream constructed this way will consist of the concatenated data of all of the encoded GZIP members in
  * order.
  * </p>
+ *
+ * <p>
+ * Since 1.29.0, file names and comments are each limited to {@value #DEFAULT_MAX_HEADER_STRING_LENGTH} encoded bytes, excluding the terminating NUL,
+ * in every member header. This default applies to builders, constructors, and streams created by
+ * {@link org.apache.commons.compress.compressors.CompressorStreamFactory}. To read longer fields, use {@link Builder#setMaxHeaderStringLength(int)}.
+ * </p>
+ *
  * <p>
  * To build an instance, use {@link Builder}.
  * </p>
@@ -99,6 +106,8 @@ public class GzipCompressorInputStream extends CompressorInputStream implements 
         private boolean ignoreExtraField = true;
 
         private Charset fileNameCharset = GzipUtils.GZIP_ENCODING;
+
+        private int maxHeaderStringLength = DEFAULT_MAX_HEADER_STRING_LENGTH;
 
         private IOConsumer<GzipCompressorInputStream> onMemberStart;
 
@@ -169,6 +178,34 @@ public class GzipCompressorInputStream extends CompressorInputStream implements 
         }
 
         /**
+         * Sets the maximum encoded length of each file name (FNAME) and comment (FCOMMENT) in a gzip member header.
+         *
+         * <p>
+         * The limit counts bytes before decoding, excludes the terminating NUL, and applies independently to each field in every member. The default is
+         * {@value GzipCompressorInputStream#DEFAULT_MAX_HEADER_STRING_LENGTH} bytes. This is a library limit on buffered metadata, not a gzip format
+         * restriction. Increase it to read streams with longer fields.
+         * </p>
+         *
+         * <p>
+         * A field exceeding the limit causes a {@link CompressorException} while building the stream for the first member or reading a subsequent member
+         * when concatenated decompression is enabled. Header strings are buffered before decompressed data is available, so a limit on decompressed output
+         * does not bound this allocation.
+         * </p>
+         *
+         * @param maxHeaderStringLength the maximum encoded length in bytes, excluding the terminating NUL; must be positive.
+         * @return {@code this} instance.
+         * @throws IllegalArgumentException if {@code maxHeaderStringLength} is not positive.
+         * @since 1.29.0
+         */
+        public Builder setMaxHeaderStringLength(final int maxHeaderStringLength) {
+            if (maxHeaderStringLength <= 0) {
+                throw new IllegalArgumentException("maxHeaderStringLength must be positive: " + maxHeaderStringLength);
+            }
+            this.maxHeaderStringLength = maxHeaderStringLength;
+            return this;
+        }
+
+        /**
          * Sets the consumer called when a member <em>trailer</em> is parsed.
          * <p>
          * When a member <em>header</em> is parsed, all {@link GzipParameters} values are initialized except {@code trailerCrc} and {@code trailerISize}.
@@ -205,6 +242,14 @@ public class GzipCompressorInputStream extends CompressorInputStream implements 
         }
     }
 
+    /**
+     * Default maximum encoded length of each FNAME and FCOMMENT header field in bytes, excluding the terminating NUL.
+     *
+     * @since 1.29.0
+     * @see Builder#setMaxHeaderStringLength(int)
+     */
+    public static final int DEFAULT_MAX_HEADER_STRING_LENGTH = 65_535;
+
     private static final IOConsumer<GzipCompressorInputStream> NOOP = IOConsumer.noop();
 
     /**
@@ -229,10 +274,22 @@ public class GzipCompressorInputStream extends CompressorInputStream implements 
         return length >= 2 && signature[0] == 31 && signature[1] == -117;
     }
 
-    private static byte[] readToNull(final DataInput inData) throws IOException {
+    /**
+     * Reads a NUL-terminated header string without buffering more than the configured number of bytes.
+     *
+     * @param inData    the header input.
+     * @param limit     the maximum number of bytes before the terminating NUL.
+     * @param fieldName the field name used in error messages.
+     * @return the encoded field, excluding its terminating NUL.
+     * @throws IOException if the input is truncated, the field exceeds the limit, or reading fails.
+     */
+    private static byte[] readToNull(final DataInput inData, final int limit, final String fieldName) throws IOException {
         try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             int b;
             while ((b = inData.readUnsignedByte()) != 0) { // NOSONAR
+                if (bos.size() >= limit) {
+                    throw new CompressorException("Gzip header %s exceeds the limit of %,d bytes", fieldName, limit);
+                }
                 bos.write(b);
             }
             return bos.toByteArray();
@@ -277,6 +334,8 @@ public class GzipCompressorInputStream extends CompressorInputStream implements 
 
     private final boolean ignoreExtraField;
 
+    private final int maxHeaderStringLength;
+
     @SuppressWarnings("resource") // caller closes
     private GzipCompressorInputStream(final Builder builder) throws IOException {
         countingStream = BoundedInputStream.builder().setInputStream(builder.getInputStream()).get();
@@ -288,6 +347,7 @@ public class GzipCompressorInputStream extends CompressorInputStream implements 
         this.onMemberStart = builder.onMemberStart != null ? builder.onMemberStart : NOOP;
         this.onMemberEnd = builder.onMemberEnd != null ? builder.onMemberEnd : NOOP;
         this.ignoreExtraField = builder.ignoreExtraField;
+        this.maxHeaderStringLength = builder.maxHeaderStringLength;
         init(true);
     }
 
@@ -411,11 +471,11 @@ public class GzipCompressorInputStream extends CompressorInputStream implements 
         }
         // Original file name
         if ((flg & FLG.FNAME) != 0) {
-            parameters.setFileName(new String(readToNull(inData), parameters.getFileNameCharset()));
+            parameters.setFileName(new String(readToNull(inData, maxHeaderStringLength, "FNAME"), parameters.getFileNameCharset()));
         }
         // Comment
         if ((flg & FLG.FCOMMENT) != 0) {
-            parameters.setComment(new String(readToNull(inData), parameters.getFileNameCharset()));
+            parameters.setComment(new String(readToNull(inData, maxHeaderStringLength, "FCOMMENT"), parameters.getFileNameCharset()));
         }
         // Header "CRC16" which is actually a truncated CRC32 (which isn't
         // as good as real CRC16). I don't know if any encoder implementation
