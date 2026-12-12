@@ -25,14 +25,18 @@ import static org.apache.commons.compress.archivers.extractor.Fixtures.Entry.sym
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Symlink-slip and duplicate-entry hardening: writes must never traverse a symbolic link in a parent component, whether the
@@ -41,6 +45,11 @@ import org.junit.jupiter.api.io.TempDir;
  * the defense is a file-system-level no-follow check on the resolved inode, not a lexical name comparison.
  */
 class ExtractorSymlinkSlipTest {
+
+    /** One name in its composed (NFC) and decomposed (NFD) Unicode forms; a normalizing file system such as APFS stores them as one file. */
+    private static final String NFC_NAME = "caf\u00e9";
+
+    private static final String NFD_NAME = "cafe\u0301";
 
     @TempDir
     Path target;
@@ -80,6 +89,45 @@ class ExtractorSymlinkSlipTest {
         final Extractor extractor = new Extractor(target.toRealPath());
         assertThrows(IOException.class, () -> Fixtures.extractTar(extractor, data));
         assertFalse(Files.exists(attacker.resolve("file.txt")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ NFC_NAME + "," + NFD_NAME, NFD_NAME + "," + NFC_NAME })
+    void neverWritesThroughSymlinkNamedInAnotherNormalizationForm(final String linkName, final String writeName) throws Exception {
+        final Extractor extractor = Extractor.newExtractor(target).setSymlinkPolicy(SymlinkPolicy.ALLOW_ALL);
+        try (ZipFile zip = Fixtures.openZip(Fixtures.zip(symlink(linkName, attacker.toString())))) {
+            extractor.extract(zip);
+        }
+        // The two names differ as strings, so only the file system can tell whether the second one reaches the link.
+        final boolean sameFile = Files.isSymbolicLink(target.resolve(writeName));
+        try (ZipFile zip = Fixtures.openZip(Fixtures.zip(file(writeName + "/evil.txt", "x")))) {
+            if (sameFile) {
+                assertThrows(IOException.class, () -> extractor.extract(zip));
+            } else {
+                extractor.extract(zip);
+                assertTrue(Files.exists(target.resolve(writeName).resolve("evil.txt")));
+            }
+        }
+        assertFalse(Files.exists(attacker.resolve("evil.txt")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ NFC_NAME + "," + NFD_NAME, NFD_NAME + "," + NFC_NAME })
+    void neverOverwritesThroughSymlinkNamedInAnotherNormalizationForm(final String linkName, final String writeName) throws Exception {
+        final Path secret = Files.write(attacker.resolve("secret"), "secret".getBytes(StandardCharsets.UTF_8));
+        final Extractor extractor = Extractor.newExtractor(target).setSymlinkPolicy(SymlinkPolicy.ALLOW_ALL).setOverwrite(true);
+        try (ZipFile zip = Fixtures.openZip(Fixtures.zip(symlink(linkName, secret.toString())))) {
+            extractor.extract(zip);
+        }
+        final boolean sameFile = Files.isSymbolicLink(target.resolve(writeName));
+        try (ZipFile zip = Fixtures.openZip(Fixtures.zip(file(writeName, "x")))) {
+            if (sameFile) {
+                assertThrows(IOException.class, () -> extractor.extract(zip));
+            } else {
+                extractor.extract(zip);
+            }
+        }
+        assertArrayEquals("secret".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(secret));
     }
 
     @Test
