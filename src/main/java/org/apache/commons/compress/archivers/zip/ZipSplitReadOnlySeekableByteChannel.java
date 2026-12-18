@@ -196,8 +196,13 @@ public class ZipSplitReadOnlySeekableByteChannel extends MultiReadOnlySeekableBy
      */
     public static SeekableByteChannel forPaths(final List<Path> paths, final OpenOption[] openOptions) throws IOException {
         final List<SeekableByteChannel> channels = new ArrayList<>();
-        for (final Path path : Objects.requireNonNull(paths, "paths")) {
-            channels.add(Files.newByteChannel(path, openOptions));
+        try {
+            for (final Path path : Objects.requireNonNull(paths, "paths")) {
+                channels.add(Files.newByteChannel(path, openOptions));
+            }
+        } catch (final Throwable t) {
+            channels.forEach(org.apache.commons.compress.utils.IOUtils::closeQuietly);
+            throw t;
         }
         if (channels.size() == 1) {
             return channels.get(0);
@@ -289,3 +294,4 @@ public class ZipSplitReadOnlySeekableByteChannel extends MultiReadOnlySeekableBy
         channel.position(0L);
     }
 }
+
