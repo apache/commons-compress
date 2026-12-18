@@ -383,10 +383,12 @@ public final class TarUtils {
             final String longName = readLongName(input, encoding, maxEntryNameLength, entry);
             paxHeaders.put("path", longName);
         } else if (entry.isGlobalPaxHeader()) {
-            // Global PAX header: clear and update global PAX and sparse headers
+            // Global PAX header: merge global PAX headers and update sparse headers
             globalSparseHeaders.clear();
+            final Map<String, String> updatedGlobalPaxHeaders = parsePaxHeaders(input, globalPaxHeaders, entry.getSize(), maxPaxHeaderSize,
+                    maxEntryNameLength, globalSparseHeaders);
             globalPaxHeaders.clear();
-            globalPaxHeaders.putAll(parsePaxHeaders(input, globalPaxHeaders, entry.getSize(), maxPaxHeaderSize, maxEntryNameLength, globalSparseHeaders));
+            globalPaxHeaders.putAll(updatedGlobalPaxHeaders);
         } else if (entry.isPaxHeader()) {
             // PAX header: clear and update local PAX and sparse headers, parse GNU sparse headers if present
             sparseHeaders.clear();
