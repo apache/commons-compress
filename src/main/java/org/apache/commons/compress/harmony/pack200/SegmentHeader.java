@@ -20,6 +20,7 @@ package org.apache.commons.compress.harmony.pack200;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Arrays;
 
 /**
  * SegmentHeader is the header band of a {@link Segment}. Corresponds to {@code segment_header} in the pack200 specification.
@@ -33,8 +34,8 @@ public class SegmentHeader extends BandSet {
      */
     private static final class Counter {
 
-        private final int[] objs = new int[8];
-        private final int[] counts = new int[8];
+        private int[] objs = new int[8];
+        private int[] counts = new int[8];
         private int length;
 
         public void add(final int obj) {
@@ -49,9 +50,9 @@ public class SegmentHeader extends BandSet {
                 objs[length] = obj;
                 counts[length] = 1;
                 length++;
-                if (length > objs.length - 1) {
-                    final Object[] newArray = new Object[objs.length + 8];
-                    System.arraycopy(objs, 0, newArray, 0, length);
+                if (length >= objs.length) {
+                    objs = Arrays.copyOf(objs, objs.length + 8);
+                    counts = Arrays.copyOf(counts, counts.length + 8);
                 }
             }
         }

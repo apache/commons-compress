@@ -20,8 +20,10 @@ package org.apache.commons.compress.harmony.pack200;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -258,6 +260,40 @@ class ArchiveTest extends AbstractTempDirTest {
             new Archive(in, out, null).pack();
         }
         // unpack and compare
+    }
+
+    @Test
+    void testPackManyDistinctClassMajorVersions() throws IOException, Pack200Exception {
+        final File jarFile = createTempFile("multi-ver", ".jar");
+        try (JarOutputStream jos = new JarOutputStream(new FileOutputStream(jarFile))) {
+            for (int major = 45; major <= 53; major++) {
+                final byte[] cls = new byte[31];
+                cls[0] = (byte) 0xCA;
+                cls[1] = (byte) 0xFE;
+                cls[2] = (byte) 0xBA;
+                cls[3] = (byte) 0xBE;
+                cls[6] = (byte) (major >> 8);
+                cls[7] = (byte) major;
+                cls[9] = 3;
+                cls[10] = 1;
+                cls[12] = 1;
+                cls[13] = 'X';
+                cls[14] = 7;
+                cls[16] = 1;
+                cls[18] = 0x21;
+                cls[20] = 2;
+                jos.putNextEntry(new JarEntry("V" + major + ".class"));
+                jos.write(cls);
+                jos.closeEntry();
+            }
+        }
+        final ByteArrayOutputStream packed = new ByteArrayOutputStream();
+        try (JarFile jf = new JarFile(jarFile)) {
+            final PackingOptions options = new PackingOptions();
+            options.setGzip(false);
+            new Archive(jf, packed, options).pack();
+        }
+        assertTrue(packed.size() > 0);
     }
 
     @Test
