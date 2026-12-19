@@ -81,6 +81,20 @@ class TarArchiveEntryTest implements TarConstants {
     }
 
     @Test
+    void testBase256UidGidExceedingIntMax() throws IOException {
+        final long bigUid = (long) Integer.MAX_VALUE + 6L;
+        final long bigGid = (long) Integer.MAX_VALUE + 7L;
+        final TarArchiveEntry entry = new TarArchiveEntry("biguid.txt");
+        entry.setUserId(bigUid);
+        entry.setGroupId(bigGid);
+        final byte[] header = new byte[TarConstants.DEFAULT_RCDSIZE];
+        entry.writeEntryHeader(header, ZipEncodingHelper.getZipEncoding(null), true);
+        final TarArchiveEntry parsed = new TarArchiveEntry(header, ZipEncodingHelper.getZipEncoding(null), false);
+        assertEquals(bigUid, parsed.getLongUserId());
+        assertEquals(bigGid, parsed.getLongGroupId());
+    }
+
+    @Test
     void testExtraPaxHeaders() throws IOException {
         final ByteArrayOutputStream bos = new ByteArrayOutputStream();
         TarArchiveEntry entry = new TarArchiveEntry("./weasels");
