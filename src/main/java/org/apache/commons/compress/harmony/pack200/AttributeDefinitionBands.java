@@ -160,26 +160,28 @@ public class AttributeDefinitionBands extends BandSet {
         }
         addAttributeDefinitions(classLayouts, availableClassIndices, CONTEXT_CLASS);
         int[] availableMethodIndices = { 26, 27, 28, 29, 30, 31 };
-        if (methodAttributeLayouts.size() > 6) {
+        if (methodLayouts.size() > 6) {
             availableMethodIndices = addHighIndices(availableMethodIndices);
         }
         addAttributeDefinitions(methodLayouts, availableMethodIndices, CONTEXT_METHOD);
         int[] availableFieldIndices = { 18, 23, 24, 25, 26, 27, 28, 29, 30, 31 };
-        if (fieldAttributeLayouts.size() > 10) {
+        if (fieldLayouts.size() > 10) {
             availableFieldIndices = addHighIndices(availableFieldIndices);
         }
         addAttributeDefinitions(fieldLayouts, availableFieldIndices, CONTEXT_FIELD);
         int[] availableCodeIndices = { 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 };
-        if (codeAttributeLayouts.size() > 15) {
+        if (codeLayouts.size() > 15) {
             availableCodeIndices = addHighIndices(availableCodeIndices);
         }
         addAttributeDefinitions(codeLayouts, availableCodeIndices, CONTEXT_CODE);
     }
 
     private void addAttributeDefinitions(final Map<String, String> layoutMap, final int[] availableIndices, final int contextType) {
-        final int i = 0;
-        layoutMap.forEach((name, layout) -> {
-            final int index = availableIndices[i];
+        int i = 0;
+        for (final Map.Entry<String, String> entry : layoutMap.entrySet()) {
+            final int index = availableIndices[i++];
+            final String name = entry.getKey();
+            final String layout = entry.getValue();
             final AttributeDefinition definition = new AttributeDefinition(index, contextType, cpBands.getCPUtf8(name), cpBands.getCPUtf8(layout));
             attributeDefinitions.add(definition);
             switch (contextType) {
@@ -195,7 +197,7 @@ public class AttributeDefinitionBands extends BandSet {
             case CONTEXT_CODE:
                 codeAttributeLayouts.add(definition);
             }
-        });
+        }
     }
 
     private int[] addHighIndices(final int[] availableIndices) {
