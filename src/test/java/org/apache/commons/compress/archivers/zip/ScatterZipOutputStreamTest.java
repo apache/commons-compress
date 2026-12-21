@@ -21,21 +21,90 @@ package org.apache.commons.compress.archivers.zip;
 import static org.apache.commons.compress.archivers.zip.ZipArchiveEntryRequest.createZipArchiveEntryRequest;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FilterInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 
 import org.apache.commons.compress.AbstractTempDirTest;
+import org.apache.commons.compress.parallel.FileBasedScatterGatherBackingStore;
 import org.apache.commons.compress.parallel.InputStreamSupplier;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ScatterZipOutputStreamTest extends AbstractTempDirTest {
 
     private InputStreamSupplier createPayloadSupplier(final ByteArrayInputStream payload) {
         return () -> payload;
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "false, false", "true, false", "true, true" })
+    void testCloseAfterEntryWriterFailure(final boolean failWhenClosingOtherResources, final boolean reuseWriterFailure) throws IOException {
+        final Path target = createTempFile("scattertest", ".notzip").toPath();
+        final IOException writerFailure = new IOException("entry writer");
+        final IOException backingStoreFailure = reuseWriterFailure ? writerFailure : new IOException("backing store");
+        final IOException compressorFailure = new IOException("compressor");
+        final FileBasedScatterGatherBackingStore backingStore = new FileBasedScatterGatherBackingStore(target) {
+            @Override
+            public void close() throws IOException {
+                super.close();
+                if (failWhenClosingOtherResources) {
+                    throw backingStoreFailure;
+                }
+            }
+
+            @Override
+            public InputStream getInputStream() throws IOException {
+                return new FilterInputStream(super.getInputStream()) {
+                    @Override
+                    public void close() throws IOException {
+                        super.close();
+                        throw writerFailure;
+                    }
+                };
+            }
+        };
+        final StreamCompressor compressor = new StreamCompressor(new Deflater()) {
+            @Override
+            public void close() throws IOException {
+                super.close();
+                if (failWhenClosingOtherResources) {
+                    throw compressorFailure;
+                }
+            }
+
+            @Override
+            protected void writeOut(final byte[] data, final int offset, final int length) throws IOException {
+                backingStore.writeOut(data, offset, length);
+            }
+        };
+        try (ScatterZipOutputStream scatterStream = new ScatterZipOutputStream(backingStore, compressor)) {
+            scatterStream.zipEntryWriter();
+            final IOException exception = assertThrows(IOException.class, scatterStream::close);
+            assertSame(writerFailure, exception);
+            assertFalse(Files.exists(target));
+            if (reuseWriterFailure) {
+                assertArrayEquals(new Throwable[] { compressorFailure }, exception.getSuppressed());
+            } else if (failWhenClosingOtherResources) {
+                assertArrayEquals(new Throwable[] { backingStoreFailure, compressorFailure }, exception.getSuppressed());
+            } else {
+                assertEquals(0, exception.getSuppressed().length);
+            }
+        } finally {
+            Files.deleteIfExists(target);
+        }
     }
 
     @Test
