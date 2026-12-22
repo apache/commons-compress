@@ -277,6 +277,7 @@ The <action> type attribute can be add,update,fix,remove.
       <action type="add" dev="ggregory" due-to="Gary Gregory">Add AbstractCompressBuilder to share memory-limit configuration across archive and compressor builders.</action>
       <action type="add" dev="ggregory" due-to="Gary Gregory">[Zip] Add optional rejection and detection of different raw local-header and central-directory file names while preserving default Unicode name and comment resolution.</action>
       <action type="add" dev="ggregory" due-to="Claude Security, Gary Gregory">[Gzip] Add org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream.Builder.setMaxHeaderStringLength(int).</action>
+      <action type="add" issue="COMPRESS-574" dev="ggregory" due-to="Nguyen Duc Anh Khoi">Add StoredZipArchive to write any byte range of a ZIP archive of stored entries on demand, for example to serve resumable downloads without a temporary file.</action>
       <!-- UPDATE -->
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-parent from 85 to 108 #707, #752.</action>
       <action type="update" dev="ggregory" due-to="Gary Gregory">Bump org.apache.commons:commons-lang3 from 3.18.0 to 3.22.0.</action>
