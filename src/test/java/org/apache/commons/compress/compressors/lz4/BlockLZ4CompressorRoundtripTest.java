@@ -20,6 +20,8 @@ package org.apache.commons.compress.compressors.lz4;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -61,6 +63,18 @@ public final class BlockLZ4CompressorRoundtripTest extends AbstractTest {
     @MethodSource("factory")
     public void gzippedLoremIpsumRoundtrip(final String config, final Parameters params) throws IOException {
         roundTripTest("lorem-ipsum.txt.gz", config, params);
+    }
+
+    @ParameterizedTest
+    @MethodSource("factory")
+    public void emptyRoundtrip(final String config, final Parameters params) throws IOException {
+        final ByteArrayOutputStream os = new ByteArrayOutputStream();
+        try (BlockLZ4CompressorOutputStream los = new BlockLZ4CompressorOutputStream(os, params)) {
+            // write nothing
+        }
+        try (BlockLZ4CompressorInputStream sis = new BlockLZ4CompressorInputStream(new ByteArrayInputStream(os.toByteArray()))) {
+            assertArrayEquals(new byte[0], IOUtils.toByteArray(sis));
+        }
     }
 
     private void roundTripTest(final String testFile, final String config, final Parameters params) throws IOException {
