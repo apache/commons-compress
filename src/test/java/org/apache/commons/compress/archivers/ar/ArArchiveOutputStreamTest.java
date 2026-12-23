@@ -19,12 +19,16 @@
 
 package org.apache.commons.compress.archivers.ar;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +38,28 @@ import org.apache.commons.compress.archivers.ArchiveException;
 import org.junit.jupiter.api.Test;
 
 class ArArchiveOutputStreamTest extends AbstractTest {
+
+    @Test
+    void testEmptyArchive() throws IOException {
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ArArchiveOutputStream outputStream = new ArArchiveOutputStream(bytes)) {
+            outputStream.finish();
+        }
+        assertArrayEquals(ArArchiveEntry.HEADER.getBytes(StandardCharsets.US_ASCII), bytes.toByteArray());
+        try (ArArchiveInputStream inputStream = new ArArchiveInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            assertNull(inputStream.getNextEntry());
+        }
+    }
+
+    @Test
+    void testHeaderWrittenOnceAfterRejectedEntry() throws IOException {
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ArArchiveOutputStream outputStream = new ArArchiveOutputStream(bytes)) {
+            final ArArchiveEntry ae = new ArArchiveEntry("this_is_a_long_name.txt", 0);
+            assertThrows(ArchiveException.class, () -> outputStream.putArchiveEntry(ae));
+        }
+        assertArrayEquals(ArArchiveEntry.HEADER.getBytes(StandardCharsets.US_ASCII), bytes.toByteArray());
+    }
 
     @Test
     void testLongFileNamesCauseExceptionByDefault() throws IOException {
