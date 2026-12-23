@@ -50,6 +50,9 @@ public class ArArchiveOutputStream extends ArchiveOutputStream<ArArchiveEntry> {
     private boolean prevEntryOpen;
     private int longFileMode = LONGFILE_ERROR;
 
+    /** Whether the global archive header has been written. */
+    private boolean archiveHeaderWritten;
+
     /**
      * Constructs a new instance with the given backing OutputStream.
      *
@@ -117,6 +120,10 @@ public class ArArchiveOutputStream extends ArchiveOutputStream<ArArchiveEntry> {
             throw new ArchiveException("This archive contains unclosed entries.");
         }
         checkFinished();
+        if (!archiveHeaderWritten) {
+            // an archive without entries still consists of the global header
+            writeArchiveHeader();
+        }
         super.finish();
     }
 
@@ -133,9 +140,10 @@ public class ArArchiveOutputStream extends ArchiveOutputStream<ArArchiveEntry> {
     @Override
     public void putArchiveEntry(final ArArchiveEntry entry) throws IOException {
         checkFinished();
-        if (prevEntry == null) {
+        if (!archiveHeaderWritten) {
             writeArchiveHeader();
-        } else {
+        }
+        if (prevEntry != null) {
             if (prevEntry.getLength() != entryOffset) {
                 throw new ArchiveException("Length does not match entry (%,d != %,d", entryOffset, prevEntry.getLength());
             }
@@ -171,8 +179,9 @@ public class ArArchiveOutputStream extends ArchiveOutputStream<ArArchiveEntry> {
         return writeUsAscii(data).length;
     }
 
-    private byte[] writeArchiveHeader() throws IOException {
-        return writeUsAscii(ArArchiveEntry.HEADER);
+    private void writeArchiveHeader() throws IOException {
+        writeUsAscii(ArArchiveEntry.HEADER);
+        archiveHeaderWritten = true;
     }
 
     private int writeEntryHeader(final ArArchiveEntry entry) throws IOException {
