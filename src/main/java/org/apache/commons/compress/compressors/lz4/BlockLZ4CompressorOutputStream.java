@@ -469,6 +469,10 @@ public class BlockLZ4CompressorOutputStream extends CompressorOutputStream<Outpu
     }
 
     private void writeFinalLiteralBlock() throws IOException {
+        if (pairs.isEmpty()) {
+            // nothing has been written, emit an empty literal block so the stream is well-formed
+            pairs.add(new Pair());
+        }
         rewriteLastPairs();
         for (final Pair p : pairs) {
             if (!p.hasBeenWritten()) {
