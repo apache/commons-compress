@@ -117,6 +117,11 @@ CompressorInputStream input = new CompressorStreamFactory()
         memory budget: smaller heaps, concurrent streams, and allocations outside
         the estimate can still exhaust memory. Applications should select limits
         appropriate to their available resources and also bound output and processing time.</p>
+        <p>Since 1.29.0, a factory built with
+        <code>CompressorStreamFactory.builder().setMaxDecompressedSize(maxBytes).get()</code>
+        bounds the output: its input streams return at most <code>maxBytes</code>
+        decompressed bytes and throw a <code>CompressorException</code> when the
+        data is larger. The limit is off by default.</p>
         <p>Z decompression supports maximum code widths from 9 to 16 bits and
         rejects unsupported widths before allocating tables, even with an unlimited
         memory setting. Its tables require at most 384 KiB, excluding object and array overhead.</p>
