@@ -49,10 +49,12 @@ import java.util.stream.IntStream;
 import java.util.zip.Inflater;
 import java.util.zip.ZipException;
 
+import org.apache.commons.compress.MemoryLimitException;
 import org.apache.commons.compress.archivers.AbstractArchiveBuilder;
 import org.apache.commons.compress.archivers.ArchiveException;
 import org.apache.commons.compress.archivers.ArchiveFile;
 import org.apache.commons.compress.archivers.EntryStreamOffsets;
+import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 import org.apache.commons.compress.compressors.deflate64.Deflate64CompressorInputStream;
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
@@ -131,6 +133,11 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
      * set to {@code true}. This includes the content of the Unicode extra field, so setting {@code
      * ignoreLocalFileHeader} to {@code true} means {@code useUnicodeExtraFields} will be ignored effectively.
      * </p>
+     * <p>
+     * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies when reading XZ-compressed entries and is expressed in kibibytes (KiB). The default is
+     * {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB} (1 GiB). Use {@code -1} for no configured limit. Reading throws {@link MemoryLimitException} if
+     * the estimated memory usage exceeds the configured limit.
+     * </p>
      *
      * @since 1.26.0
      */
@@ -148,6 +155,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
          * Constructs a new instance.
          */
         public Builder() {
+            super.setMemoryLimitKiB(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB);
             setCharset(DEFAULT_CHARSET);
             setCharsetDefault(DEFAULT_CHARSET);
             setOpenOptions(StandardOpenOption.READ);
@@ -794,6 +802,9 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
 
     private final int maxEntryNameLength;
 
+    /** Memory limit for decoding XZ entries. */
+    private final int memoryLimitKiB;
+
     private ZipFile(final Builder builder) throws IOException {
         SeekableByteChannel archive;
         try {
@@ -811,6 +822,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
             this.rejectLocalFileHeaderNameDivergence = builder.rejectLocalFileHeaderNameDivergence;
             this.zstdInputStreamFactory = builder.zstdInputStreamFactory;
             this.maxEntryNameLength = builder.getMaxEntryNameLength();
+            this.memoryLimitKiB = builder.getMemoryLimitKiB();
             final Map<ZipArchiveEntry, NameAndComment> entriesWithoutUTF8Flag = populateFromCentralDirectory();
             if (!builder.ignoreLocalFileHeader) {
                 resolveLocalFileHeaderData(entriesWithoutUTF8Flag);
@@ -1331,7 +1343,7 @@ public class ZipFile implements ArchiveFile<ZipArchiveEntry> {
         case ZSTD_DEPRECATED:
             return createZstdInputStream(is);
         case XZ:
-            return new XZCompressorInputStream(is);
+            return XZCompressorInputStream.builder().setInputStream(is).setMemoryLimitKiB(memoryLimitKiB).get();
         case AES_ENCRYPTED:
         case EXPANDING_LEVEL_1:
         case EXPANDING_LEVEL_2:

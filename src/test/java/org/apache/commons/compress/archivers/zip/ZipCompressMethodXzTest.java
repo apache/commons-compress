@@ -19,6 +19,7 @@
 package org.apache.commons.compress.archivers.zip;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -30,6 +31,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.apache.commons.compress.AbstractTest;
+import org.apache.commons.compress.MemoryLimitException;
+import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream;
 import org.apache.commons.compress.compressors.xz.XZUtils;
@@ -78,6 +81,21 @@ class ZipCompressMethodXzTest extends AbstractTest {
                 assertTrue(text.endsWith("   limitations under the License.\n"), text);
                 assertEquals(11357, text.length());
             }
+        }
+    }
+
+    @Test
+    void testMemoryLimit() throws IOException {
+        final Path file = getPath("org/apache/commons/compress/zip/test-method-xz.zip");
+        assertEquals(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB, ZipFile.builder().getMemoryLimitKiB());
+        assertEquals(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB, ZipArchiveInputStream.builder().getMemoryLimitKiB());
+        try (ZipFile zip = ZipFile.builder().setPath(file).setMemoryLimitKiB(1).get();
+                InputStream inputStream = zip.getInputStream(zip.getEntries().nextElement())) {
+            assertEquals(1, assertThrows(MemoryLimitException.class, inputStream::read).getMemoryLimitInKiBLong());
+        }
+        try (ZipArchiveInputStream inputStream = ZipArchiveInputStream.builder().setPath(file).setMemoryLimitKiB(1).get()) {
+            inputStream.getNextEntry();
+            assertEquals(1, assertThrows(MemoryLimitException.class, inputStream::read).getMemoryLimitInKiBLong());
         }
     }
 

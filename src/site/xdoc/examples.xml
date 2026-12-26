@@ -110,7 +110,8 @@ CompressorInputStream input = new CompressorStreamFactory()
         Set the limit to <code>-1</code> to retain unlimited operation.</p>
         <p>XZ-compressed ZIP entries read by <code>ZipFile</code> or
         <code>ZipArchiveInputStream</code> also use the XZ decoder's default
-        limit. Those ZIP APIs do not expose a memory-limit override.</p>
+        limit. Configure a different one with <code>setMemoryLimitKiB(limitKiB)</code>
+        on their builders. It does not apply to other compression methods.</p>
         <p>The limit covers estimated decoder memory for Z, LZMA, and XZ, and
         generated JAR bytes cached in memory for Pack200. Pack200's
         <code>TEMP_FILE</code> strategy is unaffected. This is not a total JVM
