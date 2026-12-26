@@ -44,6 +44,7 @@ import org.apache.commons.compress.archivers.AbstractArchiveBuilder;
 import org.apache.commons.compress.archivers.ArchiveEntry;
 import org.apache.commons.compress.archivers.ArchiveException;
 import org.apache.commons.compress.archivers.ArchiveInputStream;
+import org.apache.commons.compress.compressors.CompressorStreamFactory;
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 import org.apache.commons.compress.compressors.deflate64.Deflate64CompressorInputStream;
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
@@ -80,6 +81,12 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
     /**
      * Abstract builder for derived classes of {@link ZipArchiveInputStream}.
      *
+     * <p>
+     * The {@linkplain #setMemoryLimitKiB(int) memory limit} applies when reading XZ-compressed entries and is expressed in kibibytes (KiB). The default is
+     * {@link CompressorStreamFactory#DEFAULT_MEMORY_LIMIT_KIB} (1 GiB). Use {@code -1} for no configured limit. Reading throws {@link MemoryLimitException} if
+     * the estimated memory usage exceeds the configured limit.
+     * </p>
+     *
      * @param <T> The type of the {@link ZipArchiveInputStream}.
      * @param <B> The type of the builder itself.
      * @since 1.29.0
@@ -95,6 +102,7 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
          * Constructs a new instance.
          */
         protected AbstractBuilder() {
+            super.setMemoryLimitKiB(CompressorStreamFactory.DEFAULT_MEMORY_LIMIT_KIB);
             setCharset(StandardCharsets.UTF_8);
         }
 
@@ -411,6 +419,9 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
     private final byte[] twoDwordBuf = new byte[2 * DWORD];
     private int entriesRead;
 
+    /** Memory limit for decoding XZ entries. */
+    private final int memoryLimitKiB;
+
     /**
      * The factory for extra fields or null.
      */
@@ -430,6 +441,7 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
         this.useUnicodeExtraFields = builder.isUseUnicodeExtraFields();
         this.supportStoredEntryDataDescriptor = builder.isSupportStoredEntryDataDescriptor();
         this.skipSplitSignature = builder.isSkipSplitSignature();
+        this.memoryLimitKiB = builder.getMemoryLimitKiB();
         // haven't read anything so far
         buf.limit(0);
     }
@@ -943,7 +955,7 @@ public class ZipArchiveInputStream extends ArchiveInputStream<ZipArchiveEntry> i
                     current.inputStream = new Deflate64CompressorInputStream(bis);
                     break;
                 case XZ:
-                    current.inputStream = new XZCompressorInputStream(bis);
+                    current.inputStream = XZCompressorInputStream.builder().setInputStream(bis).setMemoryLimitKiB(memoryLimitKiB).get();
                     break;
                 case ZSTD:
                 case ZSTD_DEPRECATED:
