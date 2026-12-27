@@ -20,8 +20,11 @@ package org.apache.commons.compress.harmony.pack200;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -29,6 +32,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -38,9 +42,11 @@ import java.util.jar.JarFile;
 import java.util.jar.JarInputStream;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
+import java.util.zip.ZipInputStream;
 
 import org.apache.commons.compress.AbstractTempDirTest;
 import org.apache.commons.compress.harmony.unpack200.Segment;
+import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -258,6 +264,81 @@ class ArchiveTest extends AbstractTempDirTest {
             new Archive(in, out, null).pack();
         }
         // unpack and compare
+    }
+
+    @Test
+    void testPackAndUnpackMultipleCustomClassAttributes() throws IOException, Pack200Exception {
+        final byte[] cls = new byte[31 + (1 + 2 + 5) * 2 + 2 * (2 + 4 + 1)];
+        cls[0] = (byte) 0xCA;
+        cls[1] = (byte) 0xFE;
+        cls[2] = (byte) 0xBA;
+        cls[3] = (byte) 0xBE;
+        cls[7] = 52;
+        cls[9] = 5;
+        int pos = 10;
+        cls[pos++] = 1;
+        cls[pos++] = 0;
+        cls[pos++] = 1;
+        cls[pos++] = 'X';
+        cls[pos++] = 7;
+        cls[pos++] = 0;
+        cls[pos++] = 1;
+        cls[pos++] = 1;
+        cls[pos++] = 0;
+        cls[pos++] = 5;
+        System.arraycopy("AttrA".getBytes(StandardCharsets.US_ASCII), 0, cls, pos, 5);
+        pos += 5;
+        cls[pos++] = 1;
+        cls[pos++] = 0;
+        cls[pos++] = 5;
+        System.arraycopy("AttrB".getBytes(StandardCharsets.US_ASCII), 0, cls, pos, 5);
+        pos += 5;
+        cls[pos++] = 0;
+        cls[pos++] = 0x21;
+        cls[pos++] = 0;
+        cls[pos++] = 2;
+        pos += 8;
+        cls[pos++] = 0;
+        cls[pos++] = 2;
+        cls[pos++] = 0;
+        cls[pos++] = 3;
+        cls[pos++] = 0;
+        cls[pos++] = 0;
+        cls[pos++] = 0;
+        cls[pos++] = 1;
+        cls[pos++] = 0x11;
+        cls[pos++] = 0;
+        cls[pos++] = 4;
+        cls[pos++] = 0;
+        cls[pos++] = 0;
+        cls[pos++] = 0;
+        cls[pos++] = 1;
+        cls[pos] = 0x22;
+
+        final File jarFile = createTempFile("multi-attr", ".jar");
+        try (JarOutputStream jos = new JarOutputStream(new FileOutputStream(jarFile))) {
+            jos.putNextEntry(new JarEntry("X.class"));
+            jos.write(cls);
+            jos.closeEntry();
+        }
+        final PackingOptions options = new PackingOptions();
+        options.setGzip(false);
+        options.addClassAttributeAction("AttrA", "B");
+        options.addClassAttributeAction("AttrB", "B");
+        final ByteArrayOutputStream packed = new ByteArrayOutputStream();
+        try (JarFile jf = new JarFile(jarFile)) {
+            new Archive(jf, packed, options).pack();
+        }
+        final ByteArrayOutputStream unpacked = new ByteArrayOutputStream();
+        try (JarOutputStream jos = new JarOutputStream(unpacked)) {
+            new org.apache.commons.compress.harmony.unpack200.Archive(new ByteArrayInputStream(packed.toByteArray()), jos).unpack();
+        }
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(unpacked.toByteArray()))) {
+            assertNotNull(zis.getNextEntry());
+            final String decoded = new String(IOUtils.toByteArray(zis), StandardCharsets.ISO_8859_1);
+            assertTrue(decoded.contains("AttrA"));
+            assertTrue(decoded.contains("AttrB"));
+        }
     }
 
     @Test
