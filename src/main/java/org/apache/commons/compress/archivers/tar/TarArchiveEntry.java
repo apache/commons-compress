@@ -764,7 +764,7 @@ public class TarArchiveEntry implements ArchiveEntry, TarConstants, EntryStreamO
 
     private void fillGNUSparse0xData(final Map<String, String> headers) throws CompressException {
         paxGNUSparse = true;
-        realSize = ParsingUtils.parseIntValue(headers.get(TarGnuSparseKeys.SIZE));
+        realSize = ArchiveException.requireNonNegative(ParsingUtils.parseLongValue(headers.get(TarGnuSparseKeys.SIZE)), "GNU.sparse.size");
         if (headers.containsKey(TarGnuSparseKeys.NAME)) {
             // version 0.1
             name = headers.get(TarGnuSparseKeys.NAME);
@@ -778,7 +778,7 @@ public class TarArchiveEntry implements ArchiveEntry, TarConstants, EntryStreamO
             name = headers.get(TarGnuSparseKeys.NAME);
         }
         if (headers.containsKey(TarGnuSparseKeys.REALSIZE)) {
-            realSize = ParsingUtils.parseIntValue(headers.get(TarGnuSparseKeys.REALSIZE));
+            realSize = ArchiveException.requireNonNegative(ParsingUtils.parseLongValue(headers.get(TarGnuSparseKeys.REALSIZE)), "GNU.sparse.realsize");
         }
     }
 

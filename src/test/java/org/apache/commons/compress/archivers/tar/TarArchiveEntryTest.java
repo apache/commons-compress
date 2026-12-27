@@ -135,6 +135,22 @@ class TarArchiveEntryTest implements TarConstants {
     }
 
     @Test
+    void testGnuSparseRealSizeExceedingIntMax() throws Exception {
+        final long bigSize = 3_000_000_000L;
+        final TarArchiveEntry entry0x = new TarArchiveEntry("sparse0x.img");
+        entry0x.updateEntryFromPaxHeaders(Collections.singletonMap(TarGnuSparseKeys.SIZE, Long.toString(bigSize)));
+        assertEquals(bigSize, entry0x.getRealSize());
+
+        final TarArchiveEntry entry1x = new TarArchiveEntry("sparse1x.img");
+        entry1x.updateEntryFromPaxHeaders(Collections.singletonMap(TarGnuSparseKeys.REALSIZE, Long.toString(bigSize)));
+        assertEquals(bigSize, entry1x.getRealSize());
+
+        final TarArchiveEntry negative = new TarArchiveEntry("neg.img");
+        assertThrows(ArchiveException.class,
+                () -> negative.updateEntryFromPaxHeaders(Collections.singletonMap(TarGnuSparseKeys.REALSIZE, "-1")));
+    }
+
+    @Test
     void testGetOrderedSparseHeadersRejectsOverlappingStructs() throws Exception {
         final TarArchiveEntry te = new TarArchiveEntry("test");
         te.fillStarSparseData(Collections.singletonMap("SCHILY.realsize", "201"));
