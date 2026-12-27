@@ -21,9 +21,12 @@ package org.apache.commons.compress.archivers.cpio;
 import static org.apache.commons.lang3.reflect.FieldUtils.readDeclaredField;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -314,6 +317,23 @@ class CpioArchiveInputStreamTest extends AbstractTest {
             IOUtils.toByteArray(archive);
             assertEquals(-1, archive.read());
             assertEquals(-1, archive.read());
+        }
+    }
+
+    @Test
+    void testSkipRemainderOfLastBlockConsumesTrailingPadding() throws Exception {
+        final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (CpioArchiveOutputStream out = new CpioArchiveOutputStream(baos)) {
+            final CpioArchiveEntry entry = new CpioArchiveEntry("a.txt", 3);
+            out.putArchiveEntry(entry);
+            out.write(new byte[] { 'a', 'b', 'c' });
+            out.closeArchiveEntry();
+        }
+        final ByteArrayInputStream bais = new ByteArrayInputStream(baos.toByteArray());
+        try (CpioArchiveInputStream in = new CpioArchiveInputStream(bais)) {
+            assertNotNull(in.getNextEntry());
+            assertNull(in.getNextEntry());
+            assertEquals(0, bais.available());
         }
     }
 }

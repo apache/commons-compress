@@ -573,10 +573,11 @@ public class CpioArchiveInputStream extends ArchiveInputStream<CpioArchiveEntry>
         final long readFromLastBlock = getBytesRead() % blockSize;
         long remainingBytes = readFromLastBlock == 0 ? 0 : blockSize - readFromLastBlock;
         while (remainingBytes > 0) {
-            final long skipped = skip(blockSize - readFromLastBlock);
+            final long skipped = IOUtils.skip(in, remainingBytes);
             if (skipped <= 0) {
                 break;
             }
+            count(skipped);
             remainingBytes -= skipped;
         }
     }
