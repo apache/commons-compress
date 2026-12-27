@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,6 +41,7 @@ import org.apache.commons.compress.archivers.zip.ZipSplitReadOnlySeekableByteCha
 import org.apache.commons.io.channels.ByteArraySeekableByteChannel;
 import org.apache.commons.lang3.ArrayUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ZipSplitReadOnlySeekableByteChannelTest {
 
@@ -61,6 +63,25 @@ class ZipSplitReadOnlySeekableByteChannelTest {
     void testBuildFromLastSplitSegmentThrowsOnNotZipFile() throws IOException {
         final File lastFile = getFile("COMPRESS-477/split_zip_created_by_zip/split_zip_created_by_zip.z01");
         assertThrows(IllegalArgumentException.class, () -> ZipSplitReadOnlySeekableByteChannel.buildFromLastSplitSegment(lastFile));
+    }
+
+    @Test
+    void testBuildFromLastSplitSegmentUppercaseExtensions(@TempDir final Path tempDir) throws IOException {
+        Files.write(tempDir.resolve("base.Z01"), new byte[] { 'P', 'K', 7, 8, '1', '1' });
+        Files.write(tempDir.resolve("base.Z02"), new byte[] { 'P', 'K', 7, 8, '2', '2' });
+        Files.write(tempDir.resolve("base.Z03"), new byte[] { 'P', 'K', 7, 8, '3', '3' });
+        // Unrelated file without a dot before extension must not be matched
+        Files.write(tempDir.resolve("baseXz01"), new byte[] { 'P', 'K', 7, 8, 'X', 'X' });
+        final Path last = Files.write(tempDir.resolve("base.zip"), new byte[] { 'P', 'K', 7, 8, 'Z', 'Z' });
+        try (SeekableByteChannel channel = ZipSplitReadOnlySeekableByteChannel.buildFromLastSplitSegment(last)) {
+            final ByteBuffer buf = ByteBuffer.allocate(64);
+            final int read = channel.read(buf);
+            assertEquals(24, read);
+            assertEquals('1', buf.get(4));
+            assertEquals('2', buf.get(10));
+            assertEquals('3', buf.get(16));
+            assertEquals('Z', buf.get(22));
+        }
     }
 
     @Test
