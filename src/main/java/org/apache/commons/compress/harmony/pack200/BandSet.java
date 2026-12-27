@@ -458,7 +458,7 @@ public abstract class BandSet {
         final byte[] lo = encodeBandInt(name, loBits, loCodec);
         final byte[] total = new byte[hi.length + lo.length];
         System.arraycopy(hi, 0, total, 0, hi.length);
-        System.arraycopy(lo, 0, total, hi.length + 1, lo.length);
+        System.arraycopy(lo, 0, total, hi.length, lo.length);
         return total;
     }
 
