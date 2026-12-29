@@ -66,6 +66,16 @@ public class ScatterZipOutputStream implements Closeable {
         }
 
         /**
+         * Updates the original entry and creates a copy of it without its general purpose flags. The data is new, so the flags of an entry that was read from
+         * another archive do not describe it.
+         */
+        private ZipArchiveEntry toRawArchiveEntry() throws IOException {
+            final ZipArchiveEntry entry = new ZipArchiveEntry(transferToArchiveEntry());
+            entry.setGeneralPurposeBit(new GeneralPurposeBit());
+            return entry;
+        }
+
+        /**
          * Updates the original {@link ZipArchiveEntry} with sizes/CRC. Do not use this method from threads that did not create the instance itself!
          *
          * @return The zipArchiveEntry that is the basis for this request.
@@ -118,7 +128,7 @@ public class ScatterZipOutputStream implements Closeable {
                     .setMaxCount(compressedEntry.compressedSize)
                     .setPropagateClose(false)
                     .get()) {
-                target.addRawArchiveEntry(compressedEntry.transferToArchiveEntry(), rawStream);
+                target.addRawArchiveEntry(compressedEntry.toRawArchiveEntry(), rawStream);
             }
             // @formatter:on
         }
@@ -245,7 +255,7 @@ public class ScatterZipOutputStream implements Closeable {
                         .setMaxCount(compressedEntry.compressedSize)
                         .setPropagateClose(false)
                         .get()) {
-                    target.addRawArchiveEntry(compressedEntry.transferToArchiveEntry(), rawStream);
+                    target.addRawArchiveEntry(compressedEntry.toRawArchiveEntry(), rawStream);
                 }
                 // @formatter:on
             }
