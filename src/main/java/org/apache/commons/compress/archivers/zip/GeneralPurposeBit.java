@@ -131,7 +131,9 @@ public final class GeneralPurposeBit implements Cloneable {
      */
     public void encode(final byte[] buf, final int offset) {
         ZipShort.putShort((dataDescriptorFlag ? DATA_DESCRIPTOR_FLAG : 0) | (languageEncodingFlag ? UFT8_NAMES_FLAG : 0)
-                | (encryptionFlag ? ENCRYPTION_FLAG : 0) | (strongEncryptionFlag ? STRONG_ENCRYPTION_FLAG : 0), buf, offset);
+                | (encryptionFlag ? ENCRYPTION_FLAG : 0) | (strongEncryptionFlag ? STRONG_ENCRYPTION_FLAG : 0)
+                | (slidingDictionarySize == 8192 ? SLIDING_DICTIONARY_SIZE_FLAG : 0)
+                | (numberOfShannonFanoTrees == 3 ? NUMBER_OF_SHANNON_FANO_TREES_FLAG : 0), buf, offset);
     }
 
     @Override

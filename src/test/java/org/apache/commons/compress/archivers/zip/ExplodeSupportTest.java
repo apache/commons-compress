@@ -25,16 +25,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.zip.CRC32;
 import java.util.zip.CheckedOutputStream;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.input.BoundedInputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ExplodeSupportTest {
+
+    @TempDir
+    private Path tempDir;
 
     private void testArchiveWithImplodeCompression(final String fileName, final String entryName) throws IOException {
         try (ZipFile zip = ZipFile.builder().setFile(fileName).get()) {
@@ -70,6 +78,23 @@ class ExplodeSupportTest {
 
         assertThrows(IllegalArgumentException.class, () -> new ExplodingInputStream(4096, 4, new ByteArrayInputStream(new byte[] {})),
                 "should have failed with illegal argument exception");
+    }
+
+    /**
+     * Tests that the copy of an imploded entry keeps the dictionary size and the number of trees.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = { "imploding-4Kdict-2trees.zip", "imploding-8Kdict-3trees.zip", "moby-imploded.zip" })
+    void testCopyRawEntries(final String name) throws IOException {
+        final File copy = tempDir.resolve(name).toFile();
+        final String firstName;
+        try (ZipFile source = ZipFile.builder().setFile("target/test-classes/" + name).get();
+                ZipArchiveOutputStream out = new ZipArchiveOutputStream(copy)) {
+            firstName = source.getEntries().nextElement().getName();
+            source.copyRawEntries(out, entry -> true);
+        }
+        testArchiveWithImplodeCompression(copy.getPath(), firstName);
+        testZipStreamWithImplodeCompression(copy.getPath(), firstName);
     }
 
     @Test

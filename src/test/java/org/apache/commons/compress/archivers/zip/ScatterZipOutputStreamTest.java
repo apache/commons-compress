@@ -18,9 +18,11 @@
  */
 package org.apache.commons.compress.archivers.zip;
 
+import static org.apache.commons.compress.AbstractTest.getURI;
 import static org.apache.commons.compress.archivers.zip.ZipArchiveEntryRequest.createZipArchiveEntryRequest;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -73,6 +75,29 @@ class ScatterZipOutputStreamTest extends AbstractTempDirTest {
             try (InputStream inputStream = zf.getInputStream(aEntry)) {
                 assertArrayEquals(A_PAYLOAD, IOUtils.toByteArray(inputStream));
             }
+        }
+    }
+
+    /**
+     * Tests that new data is not marked as encrypted if its entry was read from an encrypted archive.
+     */
+    @Test
+    void testPutArchiveEntryFromEncryptedArchive() throws Exception {
+        final File scatterFile = createTempFile("scattertest", ".notzip");
+        final File target = createTempFile("scattertest", ".zip");
+        final byte[] payload = "RBBBBBBS".getBytes();
+        try (ZipFile source = ZipFile.builder().setURI(getURI("password-encrypted.zip")).get();
+                ScatterZipOutputStream scatterZipOutputStream = ScatterZipOutputStream.fileBased(scatterFile);
+                ZipArchiveOutputStream outputStream = new ZipArchiveOutputStream(target)) {
+            final ZipArchiveEntry entry = source.getEntry("LICENSE.txt");
+            assertTrue(entry.getGeneralPurposeBit().usesEncryption());
+            scatterZipOutputStream.addArchiveEntry(createZipArchiveEntryRequest(entry, createPayloadSupplier(new ByteArrayInputStream(payload))));
+            scatterZipOutputStream.writeTo(outputStream);
+            assertTrue(entry.getGeneralPurposeBit().usesEncryption());
+        }
+        try (ZipFile zipFile = ZipFile.builder().setFile(target).get();
+                InputStream inputStream = zipFile.getInputStream(zipFile.getEntry("LICENSE.txt"))) {
+            assertArrayEquals(payload, IOUtils.toByteArray(inputStream));
         }
     }
 }
